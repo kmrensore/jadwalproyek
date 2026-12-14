@@ -5678,6 +5678,285 @@ export default function App() {
     }
   };
 
+  const [aiReportLang, setAiReportLang] = useState<'id' | 'en'>('id');
+  const [aiReportHighlightMode, setAiReportHighlightMode] = useState<'ringkas' | 'lengkap'>('lengkap');
+
+  const aiReportSummary = useMemo(() => {
+    if (!reportData) return null;
+    const {
+      owner,
+      startDate,
+      endDate,
+      totalHadir,
+      totalIzin,
+      totalCuti,
+      totalSakit,
+      totalHours,
+      totalRegularHours,
+      totalOvertimeHours,
+      targetPeriodHours,
+      totalTasks,
+      finishedTasks,
+      inProgressTasks,
+      pendingTasks,
+      overdueTasks,
+      projectBreakdown,
+      fieldIssues,
+      heavyProjects,
+      hasWorkloadImbalance,
+      laggingProjects,
+      performanceScore,
+    } = reportData;
+
+    const completionRate = totalTasks > 0 ? Math.round((finishedTasks / totalTasks) * 100) : 100;
+    const topProject = projectBreakdown[0];
+    const predikat =
+      performanceScore >= 90
+        ? aiReportLang === 'en'
+          ? 'Excellent (Sangat Baik)'
+          : 'Sangat Baik (Optimal)'
+        : performanceScore >= 75
+        ? aiReportLang === 'en'
+          ? 'Good (Baik)'
+          : 'Baik & Terkendali'
+        : performanceScore >= 60
+        ? aiReportLang === 'en'
+          ? 'Fair (Perlu Evaluasi)'
+          : 'Cukup — Perlu Penyesuaian'
+        : aiReportLang === 'en'
+        ? 'Needs Urgent Attention'
+        : 'Perlu Perhatian Khusus';
+
+    const executiveSummary =
+      aiReportLang === 'en'
+        ? `Performance evaluation for ${owner.fullName} (${formatDateShortIndo(startDate)} – ${formatDateShortIndo(endDate)}) achieved an overall score of ${performanceScore}/100 (${predikat}). Out of ${totalTasks} scheduled tasks, ${finishedTasks} (${completionRate}%) are completed, ${inProgressTasks} are in progress, ${pendingTasks} are paused, and ${overdueTasks} are overdue. Attendance recorded ${totalHadir} present days (${totalHours} net hours: ${totalRegularHours}h regular + ${totalOvertimeHours}h overtime vs ${targetPeriodHours}h target).`
+        : `Evaluasi kinerja ${owner.fullName} periode ${formatDateShortIndo(startDate)} s/d ${formatDateShortIndo(endDate)} mencatat skor keseluruhan ${performanceScore}/100 (${predikat}). Dari total ${totalTasks} tugas terjadwal, sebanyak ${finishedTasks} tugas (${completionRate}%) telah selesai, ${inProgressTasks} berjalan, ${pendingTasks} tertunda, dan ${overdueTasks} melewati tenggat. Kehadiran tercatat ${totalHadir} hari hadir dengan total ${totalHours} jam kerja bersih (${totalRegularHours}j reguler + ${totalOvertimeHours}j lembur dari target ${targetPeriodHours}j).`;
+
+    const strengths: string[] = [];
+    if (completionRate >= 75) {
+      strengths.push(
+        aiReportLang === 'en'
+          ? `Strong task completion rate at ${completionRate}% (${finishedTasks}/${totalTasks} tasks).`
+          : `Tingkat penyelesaian tugas tinggi sebesar ${completionRate}% (${finishedTasks} dari ${totalTasks} tugas tuntas).`
+      );
+    }
+    if (Number(totalHours) >= targetPeriodHours && targetPeriodHours > 0) {
+      strengths.push(
+        aiReportLang === 'en'
+          ? `Net working hours (${totalHours}h) met or exceeded the period target (${targetPeriodHours}h).`
+          : `Realisasi jam kerja bersih (${totalHours} jam) memenuhi/melampaui target periode (${targetPeriodHours} jam).`
+      );
+    }
+    if (topProject) {
+      strengths.push(
+        aiReportLang === 'en'
+          ? `Primary focus on "${topProject.name}" contributing ${topProject.contributionPercent}% of total workload (${topProject.completionPercent}% done).`
+          : `Fokus utama kontribusi berada pada proyek "${topProject.name}" (${topProject.contributionPercent}% porsi beban kerja, progres selesai ${topProject.completionPercent}%).`
+      );
+    }
+    if (totalIzin + totalCuti + totalSakit === 0 && totalHadir > 0) {
+      strengths.push(
+        aiReportLang === 'en'
+          ? `Zero unplanned absences during the evaluation window.`
+          : `Disiplin kehadiran penuh tanpa catatan izin, cuti, maupun sakit pada periode ini.`
+      );
+    }
+    if (strengths.length === 0) {
+      strengths.push(
+        aiReportLang === 'en'
+          ? `All operational activities are logged and traceable inside JadwalPro.`
+          : `Seluruh aktivitas kerja dan absensi sudah terdokumentasi rapi di JadwalPro.`
+      );
+    }
+
+    const risksAndFindings: string[] = [];
+    if (overdueTasks > 0) {
+      risksAndFindings.push(
+        aiReportLang === 'en'
+          ? `${overdueTasks} task(s) are overdue and require immediate rescheduling or closure.`
+          : `Terdapat ${overdueTasks} tugas melewati tenggat waktu (overdue) yang perlu segera diselesaikan atau dijadwal ulang.`
+      );
+    }
+    if (hasWorkloadImbalance && heavyProjects.length > 0) {
+      risksAndFindings.push(
+        aiReportLang === 'en'
+          ? `Workload concentration detected on ${heavyProjects.map((h) => h.name).join(', ')} (>=40% share).`
+          : `Beban kerja terpusat >=40% pada proyek ${heavyProjects.map((h) => h.name).join(', ')} — berisiko menimbulkan bottleneck.`
+      );
+    }
+    if (laggingProjects.length > 0) {
+      risksAndFindings.push(
+        aiReportLang === 'en'
+          ? `Low completion (<50%) on: ${laggingProjects.map((l) => `${l.name} (${l.completionPercent}%)`).join(', ')}.`
+          : `Progres penyelesaian di bawah 50% pada proyek: ${laggingProjects.map((l) => `${l.name} (${l.completionPercent}%)`).join(', ')}.`
+      );
+    }
+    if (fieldIssues.length > 0) {
+      risksAndFindings.push(
+        aiReportLang === 'en'
+          ? `${fieldIssues.length} field issue/revision/paused note(s) logged (top: "${fieldIssues[0].taskTitle}").`
+          : `Tercatat ${fieldIssues.length} kendala/revisi/penundaan aktif (termasuk "${fieldIssues[0].taskTitle}" di ${fieldIssues[0].projectName}).`
+      );
+    }
+    if (risksAndFindings.length === 0) {
+      risksAndFindings.push(
+        aiReportLang === 'en'
+          ? `No critical blockers or severe workload bottlenecks detected.`
+          : `Tidak ditemukan hambatan kritis, penumpukan revisi, maupun ketimpangan beban kerja yang signifikan.`
+      );
+    }
+
+    const recommendations: string[] = [];
+    if (overdueTasks > 0 || pendingTasks > 0) {
+      recommendations.push(
+        aiReportLang === 'en'
+          ? `Prioritize closing ${overdueTasks} overdue and ${pendingTasks} paused tasks in the next 48 hours.`
+          : `Prioritaskan penuntasan ${overdueTasks} tugas terlambat dan evaluasi ${pendingTasks} tugas tertunda dalam 2 hari kerja ke depan.`
+      );
+    }
+    if (Number(totalOvertimeHours) > 10) {
+      recommendations.push(
+        aiReportLang === 'en'
+          ? `Review overtime distribution (${totalOvertimeHours}h) to prevent fatigue and rebalance tasks.`
+          : `Evaluasi distribusi jam lembur (${totalOvertimeHours} jam) agar beban kerja tetap sehat dan terhindar dari kelelahan tim.`
+      );
+    }
+    if (laggingProjects.length > 0) {
+      recommendations.push(
+        aiReportLang === 'en'
+          ? `Break down lagging milestones in ${laggingProjects[0].name} into daily actionable sub-tasks.`
+          : `Pecah target proyek ${laggingProjects[0].name} menjadi tugas harian yang lebih kecil agar progres penyelesaian meningkat.`
+      );
+    }
+    recommendations.push(
+      aiReportLang === 'en'
+        ? `Maintain consistent daily Clock In/Out and update calendar task statuses before end of shift.`
+        : `Pertahankan kedisiplinan Clock In/Out harian serta perbarui status tugas kalender sebelum jam pulang kerja.`
+    );
+
+    return {
+      predikat,
+      completionRate,
+      executiveSummary,
+      strengths,
+      risksAndFindings,
+      recommendations,
+    };
+  }, [reportData, aiReportLang]);
+
+  const buildAIReportMarkdownText = () => {
+    if (!reportData || !aiReportSummary) return '';
+    return [
+      `# RINGKASAN AI LAPORAN KINERJA — JADWALPRO`,
+      `Nama / Owner : ${reportData.owner.fullName} (${reportData.owner.id})`,
+      `Periode      : ${formatDateShortIndo(reportData.startDate)} s/d ${formatDateShortIndo(reportData.endDate)}`,
+      `Skor Kinerja : ${reportData.performanceScore}/100 (${aiReportSummary.predikat})`,
+      ``,
+      `## 1. RINGKASAN EKSEKUTIF AI`,
+      aiReportSummary.executiveSummary,
+      ``,
+      `## 2. METRIK UTAMA`,
+      `- Kehadiran: ${reportData.totalHadir} Hadir | ${reportData.totalIzin} Izin | ${reportData.totalCuti} Cuti | ${reportData.totalSakit} Sakit`,
+      `- Jam Kerja: ${reportData.totalHours} Jam Bersih (${reportData.totalRegularHours}j Reguler + ${reportData.totalOvertimeHours}j Lembur / Target ${reportData.targetPeriodHours}j)`,
+      `- Tugas Proyek: ${reportData.finishedTasks}/${reportData.totalTasks} Selesai (${aiReportSummary.completionRate}%) | ${reportData.inProgressTasks} Berjalan | ${reportData.pendingTasks} Tertunda | ${reportData.overdueTasks} Terlambat`,
+      ``,
+      `## 3. SOROTAN KEKUATAN & PENCAPAIAN`,
+      ...aiReportSummary.strengths.map((s) => `- ${s}`),
+      ``,
+      `## 4. TEMUAN KENDALA & EVALUASI RISIKO`,
+      ...aiReportSummary.risksAndFindings.map((r) => `- ${r}`),
+      ``,
+      `## 5. REKOMENDASI AKSI PRIORITAS`,
+      ...aiReportSummary.recommendations.map((rec, i) => `${i + 1}. ${rec}`),
+      ``,
+      `## 6. RINCIAN PER PROYEK`,
+      ...reportData.projectBreakdown.map(
+        (p) => `- ${p.name}: ${p.finished}/${p.count} selesai (${p.completionPercent}%) • Kontribusi beban ${p.contributionPercent}%`
+      ),
+    ].join('\n');
+  };
+
+  const handleDownloadAIReport = (format: 'txt' | 'md' | 'html') => {
+    if (!reportData || !aiReportSummary) return;
+    const safeOwner = (reportData.owner.fullName || 'user')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const baseFilename = `Ringkasan-AI-Laporan-${safeOwner}-${reportData.startDate}-sd-${reportData.endDate}`;
+
+    if (format === 'txt' || format === 'md') {
+      const contentStr = buildAIReportMarkdownText();
+      const blob = new Blob([contentStr], {
+        type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseFilename}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Ringkasan AI Laporan (.${format}) berhasil diunduh!`);
+      return;
+    }
+
+    // Format HTML Dokumen Siap Buka / Cetak
+    const htmlDoc = `<!doctype html>
+<html lang="${aiReportLang}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Ringkasan AI Laporan Kinerja - ${reportData.owner.fullName}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px 16px; line-height: 1.6; }
+  .card { max-width: 820px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 32px; box-shadow: 0 10px 30px rgba(15,23,42,0.06); }
+  .badge { display: inline-block; background: #eef2ff; color: #4338ca; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  h1 { font-size: 22px; margin: 10px 0 4px; }
+  .meta { color: #475569; font-size: 13px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .kpi { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px; }
+  .kpi-label { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+  .kpi-val { font-size: 22px; font-weight: 800; color: #1e293b; margin-top: 4px; }
+  h2 { font-size: 15px; color: #312e81; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-top: 22px; }
+  ul, ol { padding-left: 20px; font-size: 14px; }
+  li { margin-bottom: 6px; }
+  .exec { background: #eef2ff; border-left: 4px solid #4f46e5; padding: 14px 16px; border-radius: 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">Ringkasan AI Laporan Kinerja • JadwalPro</span>
+    <h1>${reportData.owner.fullName}</h1>
+    <div class="meta">Periode: <strong>${formatDateShortIndo(reportData.startDate)} s/d ${formatDateShortIndo(reportData.endDate)}</strong> • Skor: <strong>${reportData.performanceScore}/100 (${aiReportSummary.predikat})</strong></div>
+    <div class="grid">
+      <div class="kpi"><div class="kpi-label">Skor Kinerja</div><div class="kpi-val">${reportData.performanceScore}/100</div></div>
+      <div class="kpi"><div class="kpi-label">Tugas Selesai</div><div class="kpi-val">${reportData.finishedTasks}/${reportData.totalTasks} (${aiReportSummary.completionRate}%)</div></div>
+      <div class="kpi"><div class="kpi-label">Kehadiran</div><div class="kpi-val">${reportData.totalHadir} Hari</div></div>
+      <div class="kpi"><div class="kpi-label">Jam Kerja Bersih</div><div class="kpi-val">${reportData.totalHours} Jam</div></div>
+    </div>
+    <h2>1. Ringkasan Eksekutif AI</h2>
+    <div class="exec">${aiReportSummary.executiveSummary}</div>
+    <h2>2. Sorotan Kekuatan &amp; Pencapaian</h2>
+    <ul>${aiReportSummary.strengths.map((s) => `<li>${s}</li>`).join('')}</ul>
+    <h2>3. Temuan Kendala &amp; Evaluasi Risiko</h2>
+    <ul>${aiReportSummary.risksAndFindings.map((r) => `<li>${r}</li>`).join('')}</ul>
+    <h2>4. Rekomendasi Aksi Prioritas</h2>
+    <ol>${aiReportSummary.recommendations.map((rec) => `<li>${rec}</li>`).join('')}</ol>
+  </div>
+</body>
+</html>`;
+    const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseFilename}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Dokumen Ringkasan AI Laporan (.html) berhasil diunduh!');
+  };
+
   const handlePrintReport = () => {
     window.print();
   };
@@ -7993,6 +8272,146 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                {/* RINGKASAN AI LAPORAN KINERJA (DAPAT DISALIN & DIUNDUH LANGSUNG) */}
+                {aiReportSummary && (
+                  <div className="rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 text-white p-5 sm:p-6 border border-indigo-500/30 shadow-lg space-y-4">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-white/10 pb-4">
+                      <div className="space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 text-[10px] font-black uppercase tracking-wider">
+                          <BrainCircuit className="w-3.5 h-3.5" />
+                          <span>Ringkasan &amp; Evaluasi AI Laporan</span>
+                        </div>
+                        <h3 className="text-base sm:text-lg font-black tracking-tight text-white">
+                          Kesimpulan Cerdas Kinerja ({aiReportSummary.predikat})
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 print:hidden">
+                        <div className="inline-flex rounded-xl bg-white/10 p-0.5 text-[11px] font-bold border border-white/15">
+                          <button
+                            type="button"
+                            onClick={() => setAiReportLang('id')}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                              aiReportLang === 'id' ? 'bg-indigo-500 text-white' : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            🇮🇩 ID
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAiReportLang('en')}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                              aiReportLang === 'en' ? 'bg-indigo-500 text-white' : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            🇬🇧 EN
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAiReportHighlightMode((prev) => (prev === 'lengkap' ? 'ringkas' : 'lengkap'))
+                          }
+                          className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+                        >
+                          {aiReportHighlightMode === 'lengkap' ? 'Mode Ringkas' : 'Mode Lengkap'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => copyCodeToClipboard(buildAIReportMarkdownText(), 'Ringkasan AI Laporan')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Salin</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadAIReport('txt')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Unduh .TXT</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadAIReport('md')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>Unduh .MD</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadAIReport('html')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Unduh Dokumen (.HTML)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Ringkasan Eksekutif */}
+                    <div className="p-4 rounded-2xl bg-white/10 border border-white/15 text-xs sm:text-sm text-slate-100 leading-relaxed">
+                      {aiReportSummary.executiveSummary}
+                    </div>
+
+                    {aiReportHighlightMode === 'lengkap' && (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/25 space-y-2">
+                          <div className="font-black text-emerald-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Kekuatan &amp; Pencapaian</span>
+                          </div>
+                          <ul className="space-y-1.5 text-slate-200 leading-relaxed">
+                            {aiReportSummary.strengths.map((s, idx) => (
+                              <li key={idx} className="flex items-start gap-1.5">
+                                <span className="text-emerald-400 font-bold">•</span>
+                                <span>{s}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 space-y-2">
+                          <div className="font-black text-amber-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>Kendala &amp; Evaluasi Risiko</span>
+                          </div>
+                          <ul className="space-y-1.5 text-slate-200 leading-relaxed">
+                            {aiReportSummary.risksAndFindings.map((r, idx) => (
+                              <li key={idx} className="flex items-start gap-1.5">
+                                <span className="text-amber-400 font-bold">•</span>
+                                <span>{r}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/25 space-y-2">
+                          <div className="font-black text-cyan-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                            <Target className="w-3.5 h-3.5" />
+                            <span>Rekomendasi Aksi Prioritas</span>
+                          </div>
+                          <ul className="space-y-1.5 text-slate-200 leading-relaxed">
+                            {aiReportSummary.recommendations.map((rec, idx) => (
+                              <li key={idx} className="flex items-start gap-1.5">
+                                <span className="text-cyan-400 font-bold">{idx + 1}.</span>
+                                <span>{rec}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* ========================================================================= */}
                 {/* 4 GRAFIK DINAMIS SVG DI BAGIAN PALING ATAS (2 KOLOM SEJAJAR KE BAWAH)     */}
