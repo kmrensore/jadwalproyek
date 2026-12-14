@@ -383,8 +383,84 @@ export const APPRAISAL_ROLES = [
 ];
 
 // ============================================================================
-// ENGINE ANALISIS & GENERASI KESIMPULAN SUARA BERBANTU AI PRO
+// ENGINE PENYEIMBANG TEKS, DETEKSI MULTI-BAHASA & KESIMPULAN SUARA AI PRO
 // ============================================================================
+function detectTranscriptLanguage(text: string): { code: string; label: string } {
+  const clean = text.trim();
+  if (!clean) return { code: 'auto', label: 'Belum Terdeteksi' };
+
+  // Deteksi skrip non-Latin
+  if (/[\u0600-\u06FF]/.test(clean)) return { code: 'ar-SA', label: '🇸🇦 Bahasa Arab' };
+  if (/[\u3040-\u309F\u30A0-\u30FF]/.test(clean)) return { code: 'ja-JP', label: '🇯🇵 Bahasa Jepang' };
+  if (/[\uAC00-\uD7AF]/.test(clean)) return { code: 'ko-KR', label: '🇰🇷 Bahasa Korea' };
+  if (/[\u4E00-\u9FFF]/.test(clean)) return { code: 'zh-CN', label: '🇨🇳 Bahasa Mandarin' };
+
+  const words = clean.toLowerCase().split(/\s+/);
+  const idHints = ['yang', 'dan', 'untuk', 'ini', 'itu', 'kita', 'saya', 'aku', 'tidak', 'sudah', 'akan', 'dengan', 'dari', 'bisa', 'hari', 'kerja', 'proyek', 'revisi', 'tolong', 'harus', 'karena', 'kalau', 'jadi', 'sama', 'ada', 'belum', 'selesai'];
+  const enHints = ['the', 'and', 'for', 'this', 'that', 'we', 'you', 'with', 'from', 'have', 'will', 'need', 'project', 'meeting', 'today', 'please', 'should', 'finish', 'update', 'check', 'team', 'schedule', 'task', 'done', 'issue'];
+  const msHints = ['awak', 'saya', 'kerana', 'mahukan', 'projek', 'sahaja', 'boleh', 'hendak', 'serta', 'perlu'];
+  const esHints = ['que', 'para', 'con', 'los', 'las', 'por', 'una', 'proyecto', 'reunión', 'hoy', 'hacer'];
+  const frHints = ['les', 'des', 'pour', 'avec', 'dans', 'nous', 'projet', 'faire', 'aujourd', 'merci'];
+  const deHints = ['und', 'der', 'die', 'das', 'für', 'mit', 'wir', 'projekt', 'heute', 'bitte'];
+
+  const countMatches = (hints: string[]) => words.filter((w) => hints.includes(w.replace(/[^a-z]/g, ''))).length;
+  const idScore = countMatches(idHints);
+  const enScore = countMatches(enHints);
+  const msScore = countMatches(msHints);
+  const esScore = countMatches(esHints);
+  const frScore = countMatches(frHints);
+  const deScore = countMatches(deHints);
+
+  if (idScore >= 2 && enScore >= 2) return { code: 'id-en', label: '🇮🇩🇬🇧 Campuran Indonesia & English' };
+  if (enScore > idScore && enScore >= 2) return { code: 'en-US', label: '🇬🇧 English' };
+  if (msScore > idScore && msScore >= 2) return { code: 'ms-MY', label: '🇲🇾 Bahasa Melayu' };
+  if (esScore >= 2 && esScore > idScore && esScore > enScore) return { code: 'es-ES', label: '🇪🇸 Español' };
+  if (frScore >= 2 && frScore > idScore && frScore > enScore) return { code: 'fr-FR', label: '🇫🇷 Français' };
+  if (deScore >= 2 && deScore > idScore && deScore > enScore) return { code: 'de-DE', label: '🇩🇪 Deutsch' };
+  return { code: 'id-ID', label: '🇮🇩 Bahasa Indonesia' };
+}
+
+function balanceAndCleanTranscript(raw: string): string {
+  if (!raw || !raw.trim()) return '';
+  let text = raw.replace(/\s+/g, ' ').trim();
+
+  // 1. Hilangkan pengulangan kata beruntun akibat jeda Web Speech API (misal: "kita kita harus" -> "kita harus")
+  text = text.replace(/\b(\w+)(\s+\1\b)+/gi, '$1');
+
+  // 2. Hilangkan spasi sebelum tanda baca
+  text = text.replace(/\s+([,.!?;:])/g, '$1');
+
+  // 3. Pecah kalimat yang terlalu panjang tanpa tanda baca berdasarkan kata penghubung jeda alami
+  const rawChunks = text
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const balancedSentences: string[] = [];
+  let buffer = '';
+
+  rawChunks.forEach((chunk) => {
+    const wordsCount = chunk.split(/\s+/).filter(Boolean).length;
+    // Gabungkan fragmen sangat pendek (< 4 kata) ke kalimat berikutnya/sebelumnya agar tidak terpotong timpang
+    if (wordsCount < 4 && !/[!?]$/.test(chunk)) {
+      buffer = buffer ? `${buffer} ${chunk.replace(/[.]$/, '')}` : chunk.replace(/[.]$/, '');
+    } else {
+      const combined = buffer ? `${buffer}, ${chunk}` : chunk;
+      buffer = '';
+      const cleanOne = combined.trim();
+      const capitalized = cleanOne.charAt(0).toUpperCase() + cleanOne.slice(1);
+      balancedSentences.push(/[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`);
+    }
+  });
+
+  if (buffer.trim()) {
+    const cap = buffer.trim().charAt(0).toUpperCase() + buffer.trim().slice(1);
+    balancedSentences.push(/[.!?]$/.test(cap) ? cap : `${cap}.`);
+  }
+
+  return balancedSentences.join(' ');
+}
+
 function generateAIVoiceSummary(rawTranscript: string): {
   summary: string;
   keyPoints: string[];
@@ -392,19 +468,22 @@ function generateAIVoiceSummary(rawTranscript: string): {
   category: string;
   riskMitigation: string[];
   operationalContext: string;
+  detectedLanguage?: string;
 } {
-  const clean = rawTranscript.trim();
+  const clean = balanceAndCleanTranscript(rawTranscript);
   if (!clean || clean.length < 5) {
     return {
       summary: 'Tidak ada ucapan yang terdeteksi atau durasi rekaman terlalu singkat untuk dianalisis oleh AI PRO.',
       keyPoints: ['Rekaman suara kosong atau tidak terdengar jelas oleh sensor audio.'],
-      actionItems: ['[RUTIN] Ulangi perekaman suara dengan mendekatkan mikrofon dan berbicara lebih jelas.'],
+      actionItems: ['[RUTIN] Ulangi perekaman dengan mengaktifkan Mode Tangkap Luas (Wide-Room) dan berbicara wajar.'],
       category: 'Catatan Singkat / Uji Coba',
-      riskMitigation: ['Pastikan izin mikrofon browser aktif dan berada di ruangan yang minim kebisingan.'],
+      riskMitigation: ['Pastikan izin mikrofon browser aktif dan pilih mode bahasa yang sesuai atau Auto Multi-Bahasa.'],
       operationalContext: 'Kualitas audio rendah atau belum ada data transkripsi.',
+      detectedLanguage: 'Belum Terdeteksi',
     };
   }
 
+  const langInfo = detectTranscriptLanguage(clean);
   const sentences = clean
     .split(/[.!?\n]+/)
     .map((s) => s.trim())
@@ -412,42 +491,38 @@ function generateAIVoiceSummary(rawTranscript: string): {
 
   const lowerText = clean.toLowerCase();
 
-  // 1. Deteksi Kategori Percakapan PRO
+  // 1. Deteksi Kategori Percakapan Multi-Bahasa
   let category = 'Koordinasi Umum & Tugas Harian';
-  if (lowerText.includes('proyek') || lowerText.includes('lapangan') || lowerText.includes('material') || lowerText.includes('mandor') || lowerText.includes('tukang')) {
-    category = 'Instruksi & Progres Lapangan';
-  } else if (lowerText.includes('rapat') || lowerText.includes('meeting') || lowerText.includes('diskusi') || lowerText.includes('evaluasi')) {
-    category = 'Notulen Rapat Koordinasi Tim';
-  } else if (lowerText.includes('anggaran') || lowerText.includes('biaya') || lowerText.includes('bayar') || lowerText.includes('invoice') || lowerText.includes('tagihan')) {
+  if (/(proyek|project|lapangan|field|material|mandor|tukang|site|produksi|shooting|konten|edit)/i.test(lowerText)) {
+    category = 'Instruksi & Progres Proyek / Lapangan';
+  } else if (/(rapat|meeting|diskusi|discussion|evaluasi|review|briefing|sync)/i.test(lowerText)) {
+    category = 'Notulen Rapat & Koordinasi Tim';
+  } else if (/(anggaran|budget|biaya|cost|bayar|pay|invoice|tagihan|keuangan|finance)/i.test(lowerText)) {
     category = 'Administrasi, Keuangan & Logistik';
-  } else if (lowerText.includes('kendala') || lowerText.includes('masalah') || lowerText.includes('rusak') || lowerText.includes('telat') || lowerText.includes('hambatan')) {
-    category = 'Mitigasi Masalah & Eskalasi Teknis';
+  } else if (/(kendala|issue|problem|masalah|rusak|broken|telat|delay|late|hambatan|revisi|revision|bug)/i.test(lowerText)) {
+    category = 'Mitigasi Masalah, Revisi & Eskalasi Teknis';
   }
 
-  // 2. Ekstraksi Tindakan Lanjutan (Action Items) PRO dengan Prioritas & PIC
+  // 2. Ekstraksi Tindakan Lanjutan (Action Items) Multi-Bahasa secara Proporsional
   const actionKeywords = [
-    { kw: 'segera', priority: '[PRIORITAS TINGGI]', pic: 'Penanggung Jawab Utama' },
-    { kw: 'urgent', priority: '[PRIORITAS TINGGI]', pic: 'Tim Teknis / Koordinator' },
-    { kw: 'hari ini', priority: '[PRIORITAS TINGGI]', pic: 'Pelaksana Harian' },
-    { kw: 'selesaikan', priority: '[PRIORITAS TINGGI]', pic: 'PIC Terkait' },
-    { kw: 'kerjakan', priority: '[PRIORITAS SEDANG]', pic: 'Tim Pelaksana' },
-    { kw: 'siapkan', priority: '[PRIORITAS SEDANG]', pic: 'Bagian Logistik & Persiapan' },
-    { kw: 'koordinasi', priority: '[PRIORITAS SEDANG]', pic: 'Site Manager / Koordinator' },
-    { kw: 'kirim', priority: '[PRIORITAS SEDANG]', pic: 'Admin / Pengirim' },
-    { kw: 'cek', priority: '[RUTIN]', pic: 'Quality Control / Pengawas' },
-    { kw: 'review', priority: '[RUTIN]', pic: 'Supervisor' },
-    { kw: 'jadwalkan', priority: '[PRIORITAS SEDANG]', pic: 'Scheduler / Admin' },
-    { kw: 'hubungi', priority: '[PRIORITAS SEDANG]', pic: 'Koordinator Lapangan' },
-    { kw: 'update', priority: '[RUTIN]', pic: 'Pelapor / Operator' },
-    { kw: 'beli', priority: '[PRIORITAS SEDANG]', pic: 'Purchasing / Logistik' },
-    { kw: 'perbaiki', priority: '[PRIORITAS TINGGI]', pic: 'Teknisi Lapangan' },
+    { kw: /(segera|urgent|asap|immediately|priority|prioritas|penting|critical)/i, priority: '[PRIORITAS TINGGI]', pic: 'Penanggung Jawab Utama' },
+    { kw: /(hari ini|today|sekarang|now|tonight|malam ini)/i, priority: '[PRIORITAS TINGGI]', pic: 'Pelaksana Harian' },
+    { kw: /(selesaikan|finish|complete|done|tuntaskan|close)/i, priority: '[PRIORITAS TINGGI]', pic: 'PIC Terkait' },
+    { kw: /(perbaiki|fix|repair|revisi|revise|solve)/i, priority: '[PRIORITAS TINGGI]', pic: 'Tim Teknis / Pelaksana' },
+    { kw: /(kerjakan|work on|execute|buat|create|build|develop)/i, priority: '[PRIORITAS SEDANG]', pic: 'Tim Pelaksana' },
+    { kw: /(siapkan|prepare|arrange|setup|logistik)/i, priority: '[PRIORITAS SEDANG]', pic: 'Bagian Persiapan / Logistik' },
+    { kw: /(koordinasi|coordinate|sync|discuss|diskusi|meeting)/i, priority: '[PRIORITAS SEDANG]', pic: 'Koordinator / Lead' },
+    { kw: /(kirim|send|submit|upload|share|deliver)/i, priority: '[PRIORITAS SEDANG]', pic: 'Admin / Pengirim' },
+    { kw: /(jadwalkan|schedule|plan|rencanakan|atur)/i, priority: '[PRIORITAS SEDANG]', pic: 'Scheduler / Admin' },
+    { kw: /(hubungi|contact|call|follow up|tindak lanjut)/i, priority: '[PRIORITAS SEDANG]', pic: 'Koordinator Lapangan' },
+    { kw: /(cek|check|verify|review|audit|periksa|pantau|monitor)/i, priority: '[RUTIN]', pic: 'Quality Control / Supervisor' },
+    { kw: /(update|laporkan|report|catat|document)/i, priority: '[RUTIN]', pic: 'Pelapor / Operator' },
   ];
 
   const actionItems: string[] = [];
   sentences.forEach((sentence) => {
-    const lower = sentence.toLowerCase();
-    const matched = actionKeywords.find((item) => lower.includes(item.kw));
-    if (matched && actionItems.length < 5) {
+    const matched = actionKeywords.find((item) => item.kw.test(sentence));
+    if (matched && actionItems.length < 6) {
       const cleanSentence = sentence.charAt(0).toUpperCase() + sentence.slice(1);
       const formatted = `${matched.priority} ${cleanSentence} (PIC: ${matched.pic})`;
       if (!actionItems.some((a) => a.includes(cleanSentence))) {
@@ -458,57 +533,86 @@ function generateAIVoiceSummary(rawTranscript: string): {
 
   if (actionItems.length === 0 && sentences.length > 0) {
     actionItems.push(`[PRIORITAS SEDANG] ${sentences[0].charAt(0).toUpperCase() + sentences[0].slice(1)} (PIC: Pelaksana Terkait)`);
-    if (sentences.length > 1) {
-      actionItems.push(`[RUTIN] ${sentences[1].charAt(0).toUpperCase() + sentences[1].slice(1)} (PIC: Koordinator Lapangan)`);
+    if (sentences.length > 2) {
+      const last = sentences[sentences.length - 1];
+      actionItems.push(`[RUTIN] ${last.charAt(0).toUpperCase() + last.slice(1)} (PIC: Koordinator Lapangan)`);
     }
   }
 
-  // 3. Ekstraksi Poin-Poin Kunci Pembahasan
+  // 3. Ekstraksi Poin-Poin Kunci Secara Seimbang (Awal, Tengah, Akhir Pembicaraan)
   const keyPoints: string[] = [];
-  sentences.forEach((sentence) => {
-    if (sentence.length > 12 && keyPoints.length < 4) {
-      const formatted = sentence.charAt(0).toUpperCase() + sentence.slice(1);
-      if (!keyPoints.includes(formatted) && !actionItems.some((a) => a.includes(sentence))) {
-        keyPoints.push(formatted);
+  if (sentences.length <= 5) {
+    sentences.forEach((s) => {
+      const formatted = s.charAt(0).toUpperCase() + s.slice(1);
+      if (s.length > 8 && !keyPoints.includes(formatted)) keyPoints.push(formatted);
+    });
+  } else {
+    // Ambil sampel merata dari awal, seperempat, tengah, tiga-perempat, dan akhir pembicaraan
+    const sampleIndices = Array.from(
+      new Set([
+        0,
+        Math.floor(sentences.length * 0.25),
+        Math.floor(sentences.length * 0.5),
+        Math.floor(sentences.length * 0.75),
+        sentences.length - 1,
+      ])
+    );
+    sampleIndices.forEach((idx) => {
+      const s = sentences[idx];
+      if (s && s.length > 8) {
+        const formatted = s.charAt(0).toUpperCase() + s.slice(1);
+        if (!keyPoints.includes(formatted)) keyPoints.push(formatted);
       }
-    }
-  });
+    });
+  }
 
   if (keyPoints.length === 0) {
-    keyPoints.push(`Fokus pembahasan utama mencakup arahan: "${clean.slice(0, 140)}${clean.length > 140 ? '...' : ''}"`);
-    keyPoints.push('Seluruh instruksi telah terverifikasi secara runtut dalam transkripsi.');
+    keyPoints.push(`Fokus pembahasan utama mencakup arahan: "${clean.slice(0, 150)}${clean.length > 150 ? '...' : ''}"`);
   }
 
   // 4. Analisis Potensi Risiko & Rekomendasi Solusi Mitigasi
   const riskMitigation: string[] = [];
-  if (lowerText.includes('hujan') || lowerText.includes('cuaca') || lowerText.includes('lapangan')) {
-    riskMitigation.push('Risiko Cuaca: Siapkan terpal pelindung material dan jadwalkan pekerjaan indoor saat intensitas hujan tinggi.');
+  if (/(hujan|rain|cuaca|weather|lapangan|outdoor)/i.test(lowerText)) {
+    riskMitigation.push('Risiko Cuaca / Lapangan: Siapkan pelindung perlengkapan & rencana cadangan aktivitas indoor.');
   }
-  if (lowerText.includes('telat') || lowerText.includes('overdue') || lowerText.includes('lambat')) {
-    riskMitigation.push('Risiko Keterlambatan: Terapkan penambahan tenaga kerja bantuan atau perpanjangan jam kerja terencana.');
+  if (/(telat|delay|late|overdue|lambat|deadline|mepet)/i.test(lowerText)) {
+    riskMitigation.push('Risiko Tenggat Waktu: Pecah tugas ke beberapa penanggung jawab atau alokasikan waktu tambahan terukur.');
   }
-  if (lowerText.includes('material') || lowerText.includes('semen') || lowerText.includes('besi') || lowerText.includes('stok')) {
-    riskMitigation.push('Risiko Stok Material: Lakukan verifikasi stok fisik sebelum jam kerja dimulai untuk mencegah idle time.');
+  if (/(material|stok|stock|barang|alat|equipment|rusak|broken)/i.test(lowerText)) {
+    riskMitigation.push('Risiko Ketersediaan Alat & Stok: Verifikasi kesiapan aset sebelum eksekusi dimulai agar tidak terjadi jeda kerja.');
+  }
+  if (/(revisi|revision|ubah|change|bug|error|komplain)/i.test(lowerText)) {
+    riskMitigation.push('Risiko Revisi Berulang: Kunci daftar poin perubahan yang disepakati bersama sebelum pengerjaan ulang dimulai.');
   }
   if (riskMitigation.length === 0) {
-    riskMitigation.push('Lakukan konfirmasi ulang dengan penanggung jawab terkait batas waktu penyelesaian action items.');
-    riskMitigation.push('Pantau dokumentasi foto pekerjaan saat pelaksanaan tugas di lapangan.');
+    riskMitigation.push('Konfirmasi ulang penanggung jawab (PIC) serta batas waktu penyelesaian tiap action item.');
+    riskMitigation.push('Dokumentasikan progres dan hasil akhir langsung di kalender proyek JadwalPro.');
   }
 
-  // 5. Rangkuman Eksekutif Terstruktur (Executive Summary PRO)
+  // 5. Rangkuman Eksekutif Seimbang (Mencakup Awal, Inti Tengah, dan Penutup Pembicaraan)
   const totalWords = clean.split(/\s+/).filter(Boolean).length;
   let summary = '';
   if (sentences.length === 1) {
-    summary = `Percakapan tercatat berfokus pada agenda: "${sentences[0]}". Pembahasan menekankan kecepatan eksekusi dan pelaporan hasil kerja secara berkala.`;
-  } else if (sentences.length >= 2) {
-    summary = `Berdasarkan transkripsi ${totalWords} kata, fokus utama pembahasan adalah "${sentences[0]}". Hal mendesak yang disepakati adalah "${sentences[1]}", dengan arahan tindak lanjut agar seluruh tim berkoordinasi secara efektif sesuai milestone kerja yang ditargetkan.`;
+    summary = `Pembahasan (${langInfo.label}) berfokus pada agenda: "${sentences[0]}". Penekanan utama diarahkan pada eksekusi yang tepat waktu dan pelaporan progres yang terukur.`;
+  } else if (sentences.length === 2) {
+    summary = `Berdasarkan transkripsi ${totalWords} kata (${langInfo.label}), topik pembuka membahas "${sentences[0]}", dilanjutkan kesepakatan terkait "${sentences[1]}".`;
   } else {
-    summary = `Inti arahan kerja: ${clean}. Diharapkan seluruh poin yang tercatat dapat langsung dieksekusi oleh tim penanggung jawab.`;
+    const midSentence = sentences[Math.floor(sentences.length / 2)];
+    const endSentence = sentences[sentences.length - 1];
+    summary = `Dari transkripsi seimbang ${totalWords} kata (${sentences.length} segmen • ${langInfo.label}), pembicaraan diawali dengan "${sentences[0]}". Pada bagian inti dibahas "${midSentence}", dan ditutup dengan arahan "${endSentence}". Seluruh poin disusun proporsional agar tindak lanjut tim tetap sinkron.`;
   }
 
-  const operationalContext = `Analisis AI PRO (${totalWords} kata • ${sentences.length} poin pembicaraan • Status: Terverifikasi)`;
+  const operationalContext = `AI PRO Multi-Bahasa (${totalWords} kata • ${sentences.length} segmen seimbang • ${langInfo.label})`;
 
-  return { summary, keyPoints, actionItems, category, riskMitigation, operationalContext };
+  return {
+    summary,
+    keyPoints,
+    actionItems,
+    category,
+    riskMitigation,
+    operationalContext,
+    detectedLanguage: langInfo.label,
+  };
 }
 
 // ============================================================================
@@ -1413,15 +1517,21 @@ export default function App() {
   const [cropOffsetY, setCropOffsetY] = useState<number>(0);
   const [cropOffsetX, setCropOffsetX] = useState<number>(0);
 
-  // State Rekam Suara (Voice to Text & Kesimpulan AI)
+  // State Rekam Suara (Voice to Text Luas, Multi-Bahasa & Kesimpulan AI Seimbang)
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
   const [recordingDurationSec, setRecordingDurationSec] = useState<number>(0);
   const [voiceTranscript, setVoiceTranscript] = useState<string>('');
-  const [voiceLanguage, setVoiceLanguage] = useState<'id-ID' | 'en-US'>('id-ID');
+  const [voiceLanguage, setVoiceLanguage] = useState<string>('auto');
+  const [voiceCaptureMode, setVoiceCaptureMode] = useState<'wide' | 'focused'>('wide');
+  const [voiceMicLevel, setVoiceMicLevel] = useState<number>(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [recordedAudioBase64, setRecordedAudioBase64] = useState<string | null>(null);
   const transcriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isRecordingVoiceRef = useRef<boolean>(false);
+  const finalVoiceTranscriptRef = useRef<string>('');
+  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
+  const voiceMicAnimRef = useRef<number | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
   const [voiceSummaryResult, setVoiceSummaryResult] = useState<{
     summary: string;
@@ -1430,6 +1540,7 @@ export default function App() {
     category?: string;
     riskMitigation?: string[];
     operationalContext?: string;
+    detectedLanguage?: string;
   } | null>(null);
   const [savedVoiceMemos, setSavedVoiceMemos] = useState<VoiceMemoRecord[]>(() =>
     (db as any).getVoiceMemos ? (db as any).getVoiceMemos() : []
@@ -2925,6 +3036,40 @@ export default function App() {
     };
   }, [monthAttendance, workPolicy, currentYear, attendance, ownerFilter, currentUser]);
 
+  // Deteksi Otomatis Hari Kerja yang Terlewat (2-10 Hari Terakhir) untuk Pengajuan Revisi Kehadiran
+  const missedAttendanceDates = useMemo(() => {
+    if (!currentUser) return [];
+    const results: Array<{ dateStr: string; daysAgo: number; dayName: string }> = [];
+    const base = new Date(todayStr + 'T00:00:00');
+    const userAttDates = new Set(
+      attendance
+        .filter(
+          (a) =>
+            a.ownerId === currentUser.id ||
+            ((currentUser.id === 'owner-local-admin' || currentUser.id === 'owner-demo-1') &&
+              (a.ownerId === 'owner-local-admin' || a.ownerId === 'owner-demo-1'))
+        )
+        .map((a) => a.date)
+    );
+
+    for (let d = 1; d <= 10; d++) {
+      const checkDate = new Date(base);
+      checkDate.setDate(base.getDate() - d);
+      const y = checkDate.getFullYear();
+      const m = String(checkDate.getMonth() + 1).padStart(2, '0');
+      const day = String(checkDate.getDate()).padStart(2, '0');
+      const dStr = `${y}-${m}-${day}`;
+      const dow = checkDate.getDay();
+      const isWeekend = dow === 0 || (workPolicy.workDaysPerWeek <= 5 && dow === 6);
+      const holidayInfo = getHolidayInfo(dStr);
+      if (!isWeekend && !(holidayInfo && holidayInfo.isHoliday) && !userAttDates.has(dStr)) {
+        const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        results.push({ dateStr: dStr, daysAgo: d, dayName: dayNames[dow] });
+      }
+    }
+    return results;
+  }, [attendance, currentUser, todayStr, workPolicy.workDaysPerWeek]);
+
   // ==========================================================================
   // DATA KHUSUS LAPORAN KINERJA DENGAN FILTER PERIODE KUSTOM & PERSENTASE RINCI
   // ==========================================================================
@@ -4206,7 +4351,18 @@ export default function App() {
       if (params.photoUrl) payload.checkInPhoto = params.photoUrl;
       if (params.location) payload.checkInLocation = params.location;
     } else {
-      payload.checkInTime = myTodayAttendance?.checkInTime || workPolicy.standardCheckInTime || '08:00';
+      const existingOnTargetDate = attendance.find(
+        (a) =>
+          a.date === params.date &&
+          (a.ownerId === currentUser.id ||
+            ((currentUser.id === 'owner-local-admin' || currentUser.id === 'owner-demo-1') &&
+              (a.ownerId === 'owner-local-admin' || a.ownerId === 'owner-demo-1')))
+      );
+      payload.checkInTime =
+        existingOnTargetDate?.checkInTime ||
+        (params.date === todayStr ? myTodayAttendance?.checkInTime : undefined) ||
+        workPolicy.standardCheckInTime ||
+        '08:00';
       payload.checkOutTime = params.time;
       if (params.photoUrl) payload.checkOutPhoto = params.photoUrl;
       if (params.location) payload.checkOutLocation = params.location;
@@ -4564,18 +4720,63 @@ export default function App() {
     });
   };
 
-  const openNewAttendanceModal = () => {
-    setAttDateInput(todayStr);
-    setAttTypeInput('izin');
-    setAttCheckInInput('08:30');
-    setAttCheckOutInput('17:00');
-    setAttNotesInput('');
+  const findMyAttendanceOnDate = (dateStr: string): AttendanceRecord | undefined => {
+    if (!currentUser) return undefined;
+    return attendance.find(
+      (a) =>
+        a.date === dateStr &&
+        (a.ownerId === currentUser.id ||
+          ((currentUser.id === 'owner-local-admin' || currentUser.id === 'owner-demo-1') &&
+            (a.ownerId === 'owner-local-admin' || a.ownerId === 'owner-demo-1')))
+    );
+  };
+
+  const openNewAttendanceModal = (targetDate?: string, existingRec?: AttendanceRecord) => {
+    const chosenDate = targetDate || todayStr;
+    const rec = existingRec || findMyAttendanceOnDate(chosenDate);
+    setAttDateInput(chosenDate);
+    if (rec) {
+      setAttTypeInput(rec.type);
+      setAttCheckInInput(rec.checkInTime || workPolicy.standardCheckInTime || '08:00');
+      setAttCheckOutInput(rec.checkOutTime || workPolicy.standardCheckOutTime || '17:00');
+      setAttNotesInput(rec.notes || '');
+    } else {
+      const isBackdatedRevision = chosenDate < todayStr;
+      setAttTypeInput(isBackdatedRevision ? 'hadir' : 'izin');
+      setAttCheckInInput(workPolicy.standardCheckInTime || '08:00');
+      setAttCheckOutInput(workPolicy.standardCheckOutTime || '17:00');
+      setAttNotesInput(isBackdatedRevision ? 'Pengajuan revisi kehadiran (terlewat)' : '');
+    }
     setIsAttendanceModalOpen(true);
+  };
+
+  const handleAttDateChange = (newDate: string) => {
+    setAttDateInput(newDate);
+    const rec = findMyAttendanceOnDate(newDate);
+    if (rec) {
+      setAttTypeInput(rec.type);
+      setAttCheckInInput(rec.checkInTime || workPolicy.standardCheckInTime || '08:00');
+      setAttCheckOutInput(rec.checkOutTime || workPolicy.standardCheckOutTime || '17:00');
+      setAttNotesInput(rec.notes || '');
+    } else if (newDate < todayStr) {
+      setAttTypeInput('hadir');
+      if (!attNotesInput.trim()) {
+        setAttNotesInput('Pengajuan revisi kehadiran (terlewat)');
+      }
+    }
   };
 
   const handleSaveAttendanceForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser) return;
+    if (!currentUser || !attDateInput) return;
+
+    const isBackdatedRevision = attDateInput < todayStr;
+    const rawNote = attNotesInput.trim();
+    const finalNotes = isBackdatedRevision
+      ? rawNote.includes('[Revisi Kehadiran]')
+        ? rawNote
+        : `[Revisi Kehadiran] ${rawNote || 'Koreksi absensi hari terlewat'}`
+      : rawNote;
 
     const updated = await db.recordAttendance(
       {
@@ -4583,13 +4784,27 @@ export default function App() {
         type: attTypeInput,
         checkInTime: attTypeInput === 'hadir' ? attCheckInInput : null,
         checkOutTime: attTypeInput === 'hadir' ? attCheckOutInput : null,
-        notes: attNotesInput.trim(),
+        notes: finalNotes,
       },
       currentUser
     );
-    setAttendance(updated);
+    setAttendance([...updated]);
+
+    // Jika tanggal revisi berada di bulan berbeda (misal 2-3 hari lalu lintas ganti bulan), arahkan tampilan tabel ke bulan tersebut
+    const [revYearStr, revMonthStr] = attDateInput.split('-');
+    const revYear = Number(revYearStr);
+    const revMonthIdx = Number(revMonthStr) - 1;
+    if (!Number.isNaN(revYear) && !Number.isNaN(revMonthIdx)) {
+      if (revYear !== currentYear) setCurrentYear(revYear);
+      if (revMonthIdx !== currentMonth) setCurrentMonth(revMonthIdx);
+    }
+
     setIsAttendanceModalOpen(false);
-    showToast(`Catatan absensi (${ATTENDANCE_META[attTypeInput].label}) berhasil disimpan.`);
+    showToast(
+      isBackdatedRevision
+        ? `Revisi kehadiran tanggal ${formatDateShortIndo(attDateInput)} (${ATTENDANCE_META[attTypeInput].label}) berhasil disimpan!`
+        : `Catatan absensi (${ATTENDANCE_META[attTypeInput].label}) berhasil disimpan.`
+    );
   };
 
   const handleDeleteAttendance = async (id: string) => {
@@ -5100,48 +5315,79 @@ export default function App() {
 
   const startVoiceRecording = async () => {
     setVoiceTranscript('');
+    finalVoiceTranscriptRef.current = '';
     setVoiceSummaryResult(null);
     setRecordedAudioUrl(null);
     setRecordingDurationSec(0);
+    setVoiceMicLevel(0);
     audioChunksRef.current = [];
+    isRecordingVoiceRef.current = true;
 
-    // 1. Inisialisasi Web Speech Recognition (Real-time Speech-to-Text)
-    const SpeechRecClass =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (SpeechRecClass) {
-      try {
-        const recognizer = new SpeechRecClass();
-        recognizer.continuous = true;
-        recognizer.interimResults = true;
-        recognizer.lang = voiceLanguage;
-
-        recognizer.onresult = (event: any) => {
-          let fullText = '';
-          for (let i = 0; i < event.results.length; i++) {
-            fullText += event.results[i][0].transcript + ' ';
-          }
-          setVoiceTranscript(fullText.trim());
-        };
-
-        recognizer.onerror = (err: any) => {
-          console.warn('Speech recognition notice:', err);
-        };
-
-        recognizer.start();
-        speechRecognitionRef.current = recognizer;
-      } catch (err) {
-        console.warn('Speech recognition start error:', err);
-      }
-    } else {
-      showToast('Browser Anda belum mendukung Web Speech API langsung, audio tetap direkam');
-    }
-
-    // 2. Inisialisasi MediaRecorder untuk rekam file audio
+    // 1. Inisialisasi Mikrofon dengan Mode Tangkap Luas (Wide-Room) atau Fokus Dekat + DynamicsCompressor
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
+        const audioConstraints: MediaTrackConstraints =
+          voiceCaptureMode === 'wide'
+            ? {
+                echoCancellation: true,
+                noiseSuppression: false, // Jangan potong suara ruangan / pembicara agak jauh
+                autoGainControl: true, // Seimbangkan otomatis suara pelan & keras
+                channelCount: 1,
+                sampleRate: 48000,
+              }
+            : {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+                channelCount: 1,
+                sampleRate: 48000,
+              };
+
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        let recordStream = stream;
+
+        // Proses audio lewat Web Audio API: Compressor + Gain Boost agar suara ruangan tertangkap luas & seimbang
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            const audioCtx = new AudioCtx();
+            voiceAudioCtxRef.current = audioCtx;
+            const source = audioCtx.createMediaStreamSource(stream);
+            const gainNode = audioCtx.createGain();
+            gainNode.gain.value = voiceCaptureMode === 'wide' ? 1.85 : 1.15;
+
+            const compressor = audioCtx.createDynamicsCompressor();
+            compressor.threshold.setValueAtTime(-38, audioCtx.currentTime);
+            compressor.knee.setValueAtTime(30, audioCtx.currentTime);
+            compressor.ratio.setValueAtTime(6, audioCtx.currentTime);
+            compressor.attack.setValueAtTime(0.005, audioCtx.currentTime);
+            compressor.release.setValueAtTime(0.25, audioCtx.currentTime);
+
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            const dest = audioCtx.createMediaStreamDestination();
+
+            source.connect(gainNode);
+            gainNode.connect(compressor);
+            compressor.connect(analyser);
+            compressor.connect(dest);
+            recordStream = dest.stream;
+
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const updateMicLevel = () => {
+              if (!isRecordingVoiceRef.current) return;
+              analyser.getByteFrequencyData(dataArray);
+              const avg = dataArray.reduce((a, b) => a + b, 0) / Math.max(1, dataArray.length);
+              setVoiceMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
+              voiceMicAnimRef.current = requestAnimationFrame(updateMicLevel);
+            };
+            voiceMicAnimRef.current = requestAnimationFrame(updateMicLevel);
+          }
+        } catch (audioCtxErr) {
+          console.warn('WebAudio wide-capture fallback:', audioCtxErr);
+        }
+
+        const recorder = new MediaRecorder(recordStream);
         audioChunksRef.current = [];
 
         recorder.ondataavailable = (e) => {
@@ -5161,13 +5407,72 @@ export default function App() {
           stream.getTracks().forEach((track) => track.stop());
         };
 
-        recorder.start();
+        recorder.start(1000);
         mediaRecorderRef.current = recorder;
       }
     } catch (err) {
       console.warn('MediaRecorder error:', err);
+      isRecordingVoiceRef.current = false;
       showToast('Izin mikrofon diperlukan untuk merekam suara');
       return;
+    }
+
+    // 2. Inisialisasi Web Speech Recognition Berkelanjutan (Auto-Restart agar tidak terputus & Multi-Bahasa)
+    const SpeechRecClass =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (SpeechRecClass) {
+      const startSpeechEngine = () => {
+        if (!isRecordingVoiceRef.current) return;
+        try {
+          const recognizer = new SpeechRecClass();
+          recognizer.continuous = true;
+          recognizer.interimResults = true;
+          recognizer.maxAlternatives = 3;
+          // Jika mode Auto Multi-Bahasa, gunakan id-ID sebagai basis utama yang menerima kata serapan Inggris/umum secara luas
+          recognizer.lang = voiceLanguage === 'auto' ? 'id-ID' : voiceLanguage;
+
+          recognizer.onresult = (event: any) => {
+            let interimChunk = '';
+            let newFinalChunk = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const transcriptPiece = event.results[i][0]?.transcript || '';
+              if (event.results[i].isFinal) {
+                newFinalChunk += transcriptPiece + ' ';
+              } else {
+                interimChunk += transcriptPiece + ' ';
+              }
+            }
+            if (newFinalChunk.trim()) {
+              finalVoiceTranscriptRef.current = `${finalVoiceTranscriptRef.current} ${newFinalChunk}`.trim();
+            }
+            const combined = `${finalVoiceTranscriptRef.current} ${interimChunk}`.trim();
+            setVoiceTranscript(combined);
+          };
+
+          recognizer.onerror = (err: any) => {
+            console.warn('Speech recognition notice:', err?.error || err);
+          };
+
+          // Otomatis sambung ulang jika browser memutus sesi SpeechRecognition setelah jeda hening
+          recognizer.onend = () => {
+            if (isRecordingVoiceRef.current) {
+              setTimeout(() => {
+                if (isRecordingVoiceRef.current) startSpeechEngine();
+              }, 180);
+            }
+          };
+
+          recognizer.start();
+          speechRecognitionRef.current = recognizer;
+        } catch (err) {
+          console.warn('Speech recognition start error:', err);
+        }
+      };
+
+      startSpeechEngine();
+    } else {
+      showToast('Browser Anda belum mendukung Web Speech API langsung, audio tetap direkam luas');
     }
 
     // 3. Mulai Timer
@@ -5177,12 +5482,25 @@ export default function App() {
       setRecordingDurationSec((prev) => prev + 1);
     }, 1000);
 
-    showToast('Merekam suara... Silakan berbicara');
+    showToast(
+      voiceCaptureMode === 'wide'
+        ? 'Merekam Mode Tangkap Luas (Wide-Room)... Silakan berbicara bebas'
+        : 'Merekam Mode Fokus Mikrofon... Silakan berbicara'
+    );
   };
 
   const stopVoiceRecording = () => {
+    isRecordingVoiceRef.current = false;
+
+    if (voiceMicAnimRef.current) {
+      cancelAnimationFrame(voiceMicAnimRef.current);
+      voiceMicAnimRef.current = null;
+    }
+    setVoiceMicLevel(0);
+
     if (speechRecognitionRef.current) {
       try {
+        speechRecognitionRef.current.onend = null;
         speechRecognitionRef.current.stop();
       } catch (e) {
         console.warn(e);
@@ -5197,13 +5515,22 @@ export default function App() {
       }
     }
 
+    if (voiceAudioCtxRef.current) {
+      try {
+        voiceAudioCtxRef.current.close();
+      } catch {}
+      voiceAudioCtxRef.current = null;
+    }
+
     if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
 
     setIsRecordingVoice(false);
-    showToast('Rekaman suara selesai');
+    // Otomatis rapikan & seimbangkan teks hasil dikte saat rekaman berhenti
+    setVoiceTranscript((prev) => (prev.trim() ? balanceAndCleanTranscript(prev) : prev));
+    showToast('Rekaman suara selesai & teks diseimbangkan otomatis');
   };
 
   const handleGenerateSummary = () => {
@@ -7117,6 +7444,38 @@ export default function App() {
                 </div>
               </section>
 
+              {/* BANNER DETEKSI HARI KERJA TERLEWAT (2-10 HARI LALU) UNTUK REVISI KEHADIRAN CEPAT */}
+              {missedAttendanceDates.length > 0 && (
+                <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-amber-950">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        Terdeteksi {missedAttendanceDates.length} Hari Kerja Terlewat Belum Absen (2–10 Hari Terakhir)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-800">
+                      Klik tanggal yang terlewat di bawah untuk langsung mengajukan revisi kehadiran / jam kerja atau izin:
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {missedAttendanceDates.slice(0, 5).map((item) => (
+                      <button
+                        key={item.dateStr}
+                        type="button"
+                        onClick={() => openNewAttendanceModal(item.dateStr)}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-extrabold text-amber-950 shadow-2xs transition-all cursor-pointer flex items-center gap-1.5"
+                      >
+                        <span>{item.dayName}, {formatDateShortIndo(item.dateStr)}</span>
+                        <span className="px-1.5 py-0.2 rounded bg-amber-200/80 text-[9px] text-amber-900">
+                          -{item.daysAgo}h
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs sm:text-sm">
@@ -7243,6 +7602,14 @@ export default function App() {
                                     <Sliders className="w-4 h-4" />
                                   </button>
                                 ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => openNewAttendanceModal(rec.date, rec)}
+                                  className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 mr-1"
+                                  title="Revisi / Edit Kehadiran Tanggal Ini"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteAttendance(rec.id)}
@@ -9726,26 +10093,49 @@ export default function App() {
                         </h3>
                       </div>
 
-                      {/* Pemilih Bahasa */}
-                      <div className="flex items-center bg-slate-100 rounded-xl p-1 text-xs font-bold">
-                        <button
-                          type="button"
-                          onClick={() => setVoiceLanguage('id-ID')}
-                          className={`px-3 py-1 rounded-lg transition-colors ${
-                            voiceLanguage === 'id-ID' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                          }`}
+                      {/* Pemilih Mode Tangkap Suara & Multi-Bahasa */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center bg-slate-100 rounded-xl p-1 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setVoiceCaptureMode('wide')}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                              voiceCaptureMode === 'wide' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                            title="Tangkap suara ruangan / rapat secara luas tanpa memotong suara pelan"
+                          >
+                            📡 Tangkap Luas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVoiceCaptureMode('focused')}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                              voiceCaptureMode === 'focused' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                            title="Fokus suara dekat mikrofon dengan peredam bising ketat"
+                          >
+                            🎙️ Fokus Dekat
+                          </button>
+                        </div>
+
+                        <select
+                          value={voiceLanguage}
+                          onChange={(e) => setVoiceLanguage(e.target.value)}
+                          className="px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none"
+                          title="Pilih bahasa dikte atau deteksi otomatis"
                         >
-                          🇮🇩 Indonesia
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVoiceLanguage('en-US')}
-                          className={`px-3 py-1 rounded-lg transition-colors ${
-                            voiceLanguage === 'en-US' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          🇬🇧 English
-                        </button>
+                          <option value="auto">🌐 Auto Multi-Bahasa (ID + EN)</option>
+                          <option value="id-ID">🇮🇩 Bahasa Indonesia</option>
+                          <option value="en-US">🇬🇧 English (US/Global)</option>
+                          <option value="ms-MY">🇲🇾 Bahasa Melayu</option>
+                          <option value="ar-SA">🇸🇦 Bahasa Arab</option>
+                          <option value="ja-JP">🇯🇵 Bahasa Jepang</option>
+                          <option value="ko-KR">🇰🇷 Bahasa Korea</option>
+                          <option value="zh-CN">🇨🇳 Bahasa Mandarin</option>
+                          <option value="es-ES">🇪🇸 Español</option>
+                          <option value="fr-FR">🇫🇷 Français</option>
+                          <option value="de-DE">🇩🇪 Deutsch</option>
+                        </select>
                       </div>
                     </div>
 
@@ -9755,11 +10145,12 @@ export default function App() {
                       <div className="w-full flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-2.5 px-1">
                         <span className="flex items-center gap-1.5 font-bold text-indigo-300">
                           <AudioWaveform className="w-3.5 h-3.5 text-indigo-400" />
-                          <span>PRO Audio Engine (48kHz)</span>
+                          <span>Wide-Room 48kHz + Auto-Gain</span>
                         </span>
                         <span className="flex items-center gap-1 text-emerald-400 font-semibold">
                           <CheckCircle2 className="w-3 h-3" />
-                          Noise Suppression Aktif
+                          {voiceCaptureMode === 'wide' ? 'Mode Tangkap Luas Aktif' : 'Mode Fokus Mikrofon'}
+                          {isRecordingVoice && ` (${voiceMicLevel}%)`}
                         </span>
                       </div>
 
@@ -11861,14 +12252,21 @@ export default function App() {
 
             <form onSubmit={handleSaveAttendanceForm} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Tanggal <span className="text-rose-500">*</span>
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Tanggal Absensi / Revisi <span className="text-rose-500">*</span>
+                  </label>
+                  {attDateInput < todayStr && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300">
+                      Mode Revisi Hari Terlewat
+                    </span>
+                  )}
+                </div>
                 <input
                   type="date"
                   required
                   value={attDateInput}
-                  onChange={(e) => setAttDateInput(e.target.value)}
+                  onChange={(e) => handleAttDateChange(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                 />
               </div>
@@ -13955,31 +14353,45 @@ export default function App() {
             <div className="p-6 overflow-y-auto space-y-5">
               {/* KONTROL PEREKAMAN */}
               <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center justify-center space-y-3.5 text-center relative overflow-hidden">
-                <div className="flex items-center justify-between w-full text-xs">
-                  <span className="font-semibold text-slate-600 flex items-center gap-1.5">
-                    <AudioWaveform className="w-4 h-4 text-indigo-600" />
-                    <span>Pilihan Bahasa Dikte:</span>
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full text-xs">
                   <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
                     <button
                       type="button"
-                      onClick={() => setVoiceLanguage('id-ID')}
-                      className={`px-2.5 py-1 rounded-md transition-colors ${
-                        voiceLanguage === 'id-ID' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                      onClick={() => setVoiceCaptureMode('wide')}
+                      className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                        voiceCaptureMode === 'wide' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      🇮🇩 Indonesia
+                      📡 Tangkap Luas
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVoiceLanguage('en-US')}
-                      className={`px-2.5 py-1 rounded-md transition-colors ${
-                        voiceLanguage === 'en-US' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                      onClick={() => setVoiceCaptureMode('focused')}
+                      className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                        voiceCaptureMode === 'focused' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      🇬🇧 English
+                      🎙️ Fokus Dekat
                     </button>
                   </div>
+
+                  <select
+                    value={voiceLanguage}
+                    onChange={(e) => setVoiceLanguage(e.target.value)}
+                    className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-800 focus:outline-none"
+                  >
+                    <option value="auto">🌐 Auto Multi-Bahasa</option>
+                    <option value="id-ID">🇮🇩 Indonesia</option>
+                    <option value="en-US">🇬🇧 English</option>
+                    <option value="ms-MY">🇲🇾 Melayu</option>
+                    <option value="ar-SA">🇸🇦 Arab</option>
+                    <option value="ja-JP">🇯🇵 Jepang</option>
+                    <option value="ko-KR">🇰🇷 Korea</option>
+                    <option value="zh-CN">🇨🇳 Mandarin</option>
+                    <option value="es-ES">🇪🇸 Español</option>
+                    <option value="fr-FR">🇫🇷 Français</option>
+                    <option value="de-DE">🇩🇪 Deutsch</option>
+                  </select>
                 </div>
 
                 {/* Tombol Rekam Besar dengan Animasi Gelombang */}
@@ -14065,8 +14477,20 @@ export default function App() {
                   />
                 </div>
 
-                {/* Tombol Buat Kesimpulan AI */}
-                <div className="flex justify-end pt-1">
+                {/* Tombol Seimbangkan Teks & Buat Kesimpulan AI */}
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!voiceTranscript.trim()}
+                    onClick={() => {
+                      setVoiceTranscript((prev) => balanceAndCleanTranscript(prev));
+                      showToast('Teks transkripsi berhasil dirapikan & diseimbangkan!');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 disabled:opacity-50 transition-all cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Seimbangkan Teks</span>
+                  </button>
                   <button
                     type="button"
                     disabled={isGeneratingSummary || !voiceTranscript.trim()}
@@ -14088,6 +14512,11 @@ export default function App() {
                       <h4 className="font-extrabold text-xs sm:text-sm text-indigo-950 uppercase tracking-wide">
                         Hasil Analisis &amp; Kesimpulan Cerdas AI
                       </h4>
+                      {voiceSummaryResult.detectedLanguage && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-indigo-700 border border-indigo-200">
+                          {voiceSummaryResult.detectedLanguage}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"

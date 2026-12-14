@@ -1165,14 +1165,18 @@ export const db = {
     const ownerName = activeOwner?.fullName || 'User';
 
     const records = this.getAttendance();
-    const existingIndex = records.findIndex(
-      (r) =>
-        r.date === payload.date &&
-        (r.ownerId === ownerId ||
-          r.ownerId === 'owner-local-admin' ||
-          r.ownerId === 'owner-demo-1' ||
-          (r.ownerName && r.ownerName.toLowerCase() === ownerName.toLowerCase()))
+    let existingIndex = records.findIndex(
+      (r) => r.date === payload.date && r.ownerId === ownerId
     );
+    if (existingIndex < 0 && (ownerId === 'owner-local-admin' || ownerId === 'owner-demo-1')) {
+      existingIndex = records.findIndex(
+        (r) =>
+          r.date === payload.date &&
+          (r.ownerId === 'owner-local-admin' ||
+            r.ownerId === 'owner-demo-1' ||
+            (r.ownerName && r.ownerName.toLowerCase() === ownerName.toLowerCase()))
+      );
+    }
 
     const policy = this.getWorkPolicy();
     const stdInFallback = policy.standardCheckInTime || '08:00';
@@ -1247,7 +1251,11 @@ export const db = {
     if (inTime && outTime) {
       const [hIn, mIn] = inTime.split(':').map(Number);
       const [hOut, mOut] = outTime.split(':').map(Number);
-      const diffMinutes = hOut * 60 + mOut - (hIn * 60 + mIn);
+      let diffMinutes = hOut * 60 + mOut - (hIn * 60 + mIn);
+      if (diffMinutes < 0) {
+        // Mendukung shift malam / pulang lewat tengah malam
+        diffMinutes += 24 * 60;
+      }
       const grossHours = Math.max(0, diffMinutes / 60);
       const breakDeduction = policy.breakDurationHours || 0;
       const netHours = grossHours > breakDeduction ? grossHours - breakDeduction : grossHours;
@@ -1303,8 +1311,8 @@ export const db = {
         workDurationHours: payload.type === 'hadir' ? duration : 0,
         regularWorkHours: payload.type === 'hadir' ? (payload.regularWorkHours !== undefined ? payload.regularWorkHours : regHours) : 0,
         overtimeHours: payload.type === 'hadir' ? (payload.overtimeHours !== undefined ? payload.overtimeHours : otHours) : 0,
-        shiftCategory: payload.shiftCategory || prev.shiftCategory || autoShiftCategory,
-        shiftNotes: payload.shiftNotes !== undefined ? payload.shiftNotes : (prev.shiftNotes || autoShiftNote),
+        shiftCategory: payload.shiftCategory || autoShiftCategory,
+        shiftNotes: payload.shiftNotes !== undefined ? payload.shiftNotes : autoShiftNote,
         checkInPhoto: payload.checkInPhoto !== undefined ? payload.checkInPhoto : prev.checkInPhoto,
         checkInLocation: payload.checkInLocation !== undefined ? payload.checkInLocation : prev.checkInLocation,
         checkOutPhoto: payload.checkOutPhoto !== undefined ? payload.checkOutPhoto : prev.checkOutPhoto,
