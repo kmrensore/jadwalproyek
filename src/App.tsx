@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Calendar,
   Calendar as CalendarIcon,
@@ -5633,6 +5634,166 @@ export default function App() {
   };
 
   // Salin teks laporan
+  const handleDownloadCompleteExcel = () => {
+    if (!reportData) return;
+
+    const statusLabel: Record<string, string> = {
+      belum_mulai: 'Belum Mulai',
+      berjalan: 'Berjalan',
+      tertunda: 'Tertunda',
+      revisi: 'Revisi',
+      revisi_selesai: 'Revisi Selesai',
+      selesai: 'Selesai',
+      hidden: 'Disembunyikan',
+    };
+    const attendanceLabel: Record<AttendanceType, string> = {
+      hadir: 'Hadir',
+      izin: 'Izin',
+      cuti: 'Cuti',
+      sakit: 'Sakit',
+    };
+    const shiftLabel: Record<WorkShiftCategory, string> = {
+      normal: 'Normal',
+      lembur_awal: 'Lembur Masuk Awal',
+      lembur_akhir: 'Lembur Pulang Malam',
+      lembur_penuh: 'Lembur Hari Libur Penuh',
+    };
+
+    const safeOwner = (reportData.owner.fullName || 'pegawai')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const summaryRows = [
+      ['LAPORAN LENGKAP JADWALPRO'],
+      ['Nama / Owner', reportData.owner.fullName],
+      ['ID Owner', reportData.owner.id],
+      ['Periode Mulai', reportData.startDate],
+      ['Periode Selesai', reportData.endDate],
+      ['Skor Produktivitas', `${reportData.performanceScore}%`],
+      [],
+      ['RINGKASAN ABSENSI'],
+      ['Hadir', reportData.totalHadir],
+      ['Izin', reportData.totalIzin],
+      ['Cuti', reportData.totalCuti],
+      ['Sakit', reportData.totalSakit],
+      ['Jam Kerja Bersih', reportData.totalHours],
+      ['Jam Kerja Reguler', reportData.totalRegularHours],
+      ['Jam Lembur', reportData.totalOvertimeHours],
+      ['Target Jam Periode', reportData.targetPeriodHours],
+      [],
+      ['RINGKASAN PEKERJAAN'],
+      ['Total Tugas', reportData.totalTasks],
+      ['Tugas Selesai', reportData.finishedTasks],
+      ['Tugas Berjalan', reportData.inProgressTasks],
+      ['Tugas Tertunda', reportData.pendingTasks],
+      ['Tugas Terlambat', reportData.overdueTasks],
+    ];
+
+    const attendanceRows = reportData.userAttendance
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((a) => ({
+        Tanggal: a.date,
+        Nama: a.ownerName,
+        Status: attendanceLabel[a.type] || a.type,
+        'Jam Masuk': a.checkInTime || '-',
+        'Jam Pulang': a.checkOutTime || '-',
+        'Jam Kerja Bersih': a.workDurationHours || 0,
+        'Jam Reguler': a.regularWorkHours || 0,
+        'Jam Lembur': a.overtimeHours || 0,
+        'Kategori Shift': a.shiftCategory ? shiftLabel[a.shiftCategory] : 'Normal',
+        'Terlambat': a.isLate ? 'Ya' : 'Tidak',
+        'Alasan Terlambat': a.lateReason || '-',
+        'Alasan Izin/Cuti/Sakit': a.leaveReason || '-',
+        'Alasan Lembur/Tugas': a.overtimeReason || a.shiftNotes || '-',
+        'Lokasi Masuk': a.checkInLocation || '-',
+        'Lokasi Pulang': a.checkOutLocation || '-',
+        'Catatan': a.notes || '-',
+        'Bukti Foto Masuk': a.checkInPhoto ? 'Ada' : '-',
+        'Bukti Foto Pulang': a.checkOutPhoto ? 'Ada' : '-',
+      }));
+
+    const workRows = reportData.userEntries
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title))
+      .map((e) => {
+        const project = e.projectId ? projectMap[e.projectId]?.name || '-' : 'Tanpa Proyek';
+        let program = 'Umum / Tanpa Sub-Pekerjaan';
+        if (e.projectId && e.programId) {
+          const foundProject = projectMap[e.projectId];
+          program = foundProject?.programs?.find((p) => p.id === e.programId)?.name || '-';
+        }
+        return {
+          'Nama Pekerjaan': e.title,
+          Proyek: project,
+          'Sub-Pekerjaan / Program': program,
+          'Tanggal Mulai': e.date,
+          'Tanggal Selesai': e.completedDate || '-',
+          Status: statusLabel[e.status] || e.status,
+          'Durasi Hari': e.durationDays || '-',
+          'Jumlah Revisi/Tambahan': e.additionalTasks?.length || 0,
+          'Jumlah Periode Tertunda': e.pausePeriods?.length || 0,
+          Catatan: e.notes || '-',
+          'Penanggung Jawab': e.ownerName || reportData.owner.fullName,
+        };
+      });
+
+    const subTaskRows = reportData.userEntries.flatMap((e) =>
+      (e.additionalTasks || []).map((task) => ({
+        'Pekerjaan Utama': e.title,
+        'Sub-Pekerjaan': task.title,
+        Jenis: task.type === 'kendala' ? 'Kendala' : task.type === 'revisi' ? 'Revisi' : task.type === 'tambahan' ? 'Tambahan' : 'Instruksi',
+        'Tanggal Dicatat': task.dateAdded,
+        'Tanggal Dijadwalkan': task.scheduledDate || '-',
+        'Tanggal Selesai': task.completedDate || '-',
+        Status: task.isCompleted ? 'Selesai' : 'Belum Selesai',
+        Catatan: task.notes || '-',
+      }))
+    );
+
+    const projectRows = reportData.projectBreakdown.flatMap((project) => [
+      {
+        Proyek: project.name,
+        'Sub-Pekerjaan / Program': 'TOTAL PROYEK',
+        'Jumlah Tugas': project.count,
+        Selesai: project.finished,
+        'Kontribusi Beban (%)': project.contributionPercent,
+        'Tingkat Penyelesaian (%)': project.completionPercent,
+      },
+      ...project.programs.map((program) => ({
+        Proyek: project.name,
+        'Sub-Pekerjaan / Program': program.name,
+        'Jumlah Tugas': program.count,
+        Selesai: program.finished,
+        'Kontribusi Beban (%)': program.contributionPercent,
+        'Tingkat Penyelesaian (%)': program.completionPercent,
+      })),
+    ]);
+
+    const issueRows = reportData.fieldIssues.map((issue) => ({
+      'Nama Pekerjaan': issue.taskTitle,
+      Proyek: issue.projectName,
+      Tanggal: issue.date,
+      Status: statusLabel[issue.status] || issue.status,
+      Jenis: issue.type === 'kendala' ? 'Kendala' : issue.type === 'revisi' ? 'Revisi' : issue.type === 'tertunda' ? 'Tertunda' : 'Catatan',
+      Keterangan: issue.description,
+    }));
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summaryRows), 'Ringkasan');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(attendanceRows), 'Absensi Lengkap');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(workRows), 'Pekerjaan');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(subTaskRows), 'Sub-Pekerjaan');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(projectRows), 'Kontribusi Proyek');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(issueRows), 'Kendala dan Revisi');
+
+    XLSX.writeFile(
+      workbook,
+      `Laporan-Lengkap-${safeOwner}-${reportData.startDate}-sd-${reportData.endDate}.xlsx`
+    );
+    showToast('Laporan Excel lengkap berhasil diunduh');
+  };
+
   const copyReportSummary = () => {
     if (!reportData) return;
     const lines = [
@@ -8209,24 +8370,24 @@ export default function App() {
                     <Camera className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                     <span>Bukti Foto &amp; Unduh</span>
                   </button>
-                  <a
-                    href="/rekap-pekerjaan-jadwalpro.xlsx"
-                    download="rekap-pekerjaan-jadwalpro.xlsx"
+                  <button
+                    type="button"
+                    onClick={handleDownloadCompleteExcel}
                     className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-                    title="Unduh Lembar Kerja Rekap Pekerjaan Excel (.xlsx)"
+                    title="Unduh laporan lengkap dinamis dalam format Excel (.xlsx)"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                    <span>Unduh Excel (.xlsx)</span>
-                  </a>
-                  <a
-                    href="/laporan-rekap-pekerjaan.pptx"
-                    download="laporan-rekap-pekerjaan.pptx"
+                    <span>Unduh Excel Lengkap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadAIReport('html')}
                     className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-                    title="Unduh Bahan Presentasi PowerPoint Full Designed (.pptx)"
+                    title="Unduh ringkasan laporan lengkap dalam format HTML"
                   >
                     <Presentation className="w-3.5 h-3.5 text-amber-100 shrink-0" />
-                    <span>Unduh Presentasi (.pptx)</span>
-                  </a>
+                    <span>Unduh Ringkasan (.HTML)</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handlePrintReport}
