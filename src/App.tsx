@@ -1482,6 +1482,12 @@ export default function App() {
   const [evidenceSetupOutput, setEvidenceSetupOutput] = useState<string>('');
   const [evidenceDynamicValues, setEvidenceDynamicValues] = useState<Record<string, string>>({});
   const [evidenceSearchQuery, setEvidenceSearchQuery] = useState<string>('');
+  const [editingEvidenceRecord, setEditingEvidenceRecord] = useState<WorkAppraisalRecord | null>(null);
+  const [editEvidenceTitle, setEditEvidenceTitle] = useState<string>('');
+  const [editEvidenceDate, setEditEvidenceDate] = useState<string>('');
+  const [editEvidenceLink, setEditEvidenceLink] = useState<string>('');
+  const [editEvidenceNotes, setEditEvidenceNotes] = useState<string>('');
+  const [editEvidenceMetrics, setEditEvidenceMetrics] = useState<Record<string, string>>({});
   const [isGeneratingEvidenceLayout, setIsGeneratingEvidenceLayout] = useState<boolean>(false);
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2229,7 +2235,7 @@ export default function App() {
   // FITUR POP-UP BULETAN FREKUENSI (1 MENIT) & GENERATOR IKON INSTALASI UNIK
   // =========================================================================
   const [isFrequencyShortcutModalOpen, setIsFrequencyShortcutModalOpen] = useState<boolean>(false);
-  const [hasTriggeredOneMinutePopup, setHasTriggeredOneMinutePopup] = useState<boolean>(false);
+  const [shortcutPopupStage, setShortcutPopupStage] = useState<number>(0);
   const [sessionActiveSeconds, setSessionActiveSeconds] = useState<number>(0);
   const [uniqueAppIconUrl, setUniqueAppIconUrl] = useState<string>('');
   const [detectedShortcutOS, setDetectedShortcutOS] = useState<'windows' | 'mac' | 'android' | 'ios'>('windows');
@@ -2460,15 +2466,29 @@ export default function App() {
     };
   }, []);
 
-  // Timer 1 Menit (60 Detik) Sejak User Masuk Aplikasi -> Otomatis Munculkan Pop-Up Buletan Berefek Frekuensi
+  useEffect(() => {
+    setSessionActiveSeconds(0);
+    setShortcutPopupStage(0);
+    setIsFrequencyShortcutModalOpen(false);
+  }, [currentUser?.id]);
+
+  // Jadwal pengingat pintasan: 1 menit, 10 menit setelah popup pertama, dan 30 menit setelah popup kedua.
   useEffect(() => {
     if (!currentUser || isStandaloneAppRunning) return;
 
     const tick = setInterval(() => {
       setSessionActiveSeconds((prev) => {
         const next = prev + 1;
-        if (next === 60 && !hasTriggeredOneMinutePopup) {
-          setHasTriggeredOneMinutePopup(true);
+        if (next === 60 && shortcutPopupStage === 0) {
+          setShortcutPopupStage(1);
+          setIsFrequencyShortcutModalOpen(true);
+        }
+        if (next === 660 && shortcutPopupStage === 1) {
+          setShortcutPopupStage(2);
+          setIsFrequencyShortcutModalOpen(true);
+        }
+        if (next === 2460 && shortcutPopupStage === 2) {
+          setShortcutPopupStage(3);
           setIsFrequencyShortcutModalOpen(true);
         }
         return next;
@@ -2476,7 +2496,15 @@ export default function App() {
     }, 1000);
 
     return () => clearInterval(tick);
-  }, [currentUser, hasTriggeredOneMinutePopup, isStandaloneAppRunning]);
+  }, [currentUser, isStandaloneAppRunning, shortcutPopupStage]);
+
+  useEffect(() => {
+    if (!isFrequencyShortcutModalOpen) return;
+    const autoClose = window.setTimeout(() => {
+      setIsFrequencyShortcutModalOpen(false);
+    }, 10000);
+    return () => window.clearTimeout(autoClose);
+  }, [isFrequencyShortcutModalOpen]);
 
   // Fungsi Pembuat Pintasan App Native (Windows Desktop App Mode, macOS Dock App Mode, Android & iOS Home Screen)
   const handleCreateNativeAppShortcut = async (targetOS: 'windows' | 'mac' | 'android' | 'ios') => {
@@ -5440,6 +5468,152 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       setIsEvaluatingAppraisal(false);
       showToast('⚡ Penilaian Kinerja AI PRO berhasil diterbitkan!');
     }, 1500);
+  };
+
+  const openEditEvidence = (record: WorkAppraisalRecord) => {
+    setEditingEvidenceRecord(record);
+    setEditEvidenceTitle(record.reportTitle);
+    setEditEvidenceDate(record.periodDate);
+    setEditEvidenceLink(record.linkUrl || '');
+    setEditEvidenceNotes(record.notes || '');
+    const metricValues: Record<string, string> = {};
+    workEvidenceProfile?.fields.forEach((field) => {
+      metricValues[field.key] = String(record.metrics[field.label] || '');
+    });
+    setEditEvidenceMetrics(metricValues);
+  };
+
+  const saveEditedEvidence = () => {
+    if (!editingEvidenceRecord) return;
+    const nextMetrics: Record<string, string | number> = { ...editingEvidenceRecord.metrics };
+    workEvidenceProfile?.fields.forEach((field) => {
+      const value = editEvidenceMetrics[field.key]?.trim();
+      if (value) nextMetrics[field.label] = value;
+    });
+
+    const updatedRecord: WorkAppraisalRecord = {
+      ...editingEvidenceRecord,
+      reportTitle: editEvidenceTitle.trim() || editingEvidenceRecord.reportTitle,
+      periodDate: editEvidenceDate || editingEvidenceRecord.periodDate,
+      linkUrl: editEvidenceLink.trim() || undefined,
+      notes: editEvidenceNotes.trim() || undefined,
+      metrics: nextMetrics,
+    };
+
+    if ((db as any).addWorkAppraisal) {
+      const updated = (db as any).addWorkAppraisal(updatedRecord);
+      setSavedAppraisals(updated);
+    }
+    setCurrentAppraisal(updatedRecord);
+    setEditingEvidenceRecord(null);
+    showToast('Bukti kerja berhasil diperbarui');
+  };
+
+  const handleDownloadEvidencePdf = async (record: WorkAppraisalRecord) => {
+    if (!record) return;
+    showToast('Menyiapkan laporan PDF bukti kerja...');
+
+    try {
+      const escapeText = (value: unknown) =>
+        String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const report = document.createElement('div');
+      report.style.cssText =
+        'position:fixed;left:-10000px;top:0;width:794px;min-height:1123px;background:#fff;color:#0f172a;font-family:Arial,sans-serif;padding:48px;box-sizing:border-box;';
+
+      const metricCards = Object.entries(record.metrics)
+        .map(([label, value]) => `
+          <div style="width:calc(50% - 6px);box-sizing:border-box;border:1px solid #e2e8f0;border-radius:14px;padding:12px;background:#f8fafc;">
+            <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">${escapeText(label)}</div>
+            <div style="margin-top:5px;font-size:14px;font-weight:800;color:#1e293b;">${escapeText(value)}</div>
+          </div>
+        `).join('');
+
+      const imageHtml = record.screenshotUrl
+        ? `<div style="margin-top:18px;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;background:#0f172a;">
+             <img src="${escapeText(record.screenshotUrl)}" crossorigin="anonymous" style="display:block;width:100%;max-height:360px;object-fit:contain;" />
+           </div>`
+        : '';
+
+      report.innerHTML = `
+        <div style="border-bottom:2px solid #4f46e5;padding-bottom:18px;">
+          <div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:#4f46e5;text-transform:uppercase;">BUKTIKERJA • REVIEW BUKTI PEKERJAAN</div>
+          <h1 style="margin:8px 0 4px;font-size:26px;line-height:1.2;">${escapeText(record.reportTitle)}</h1>
+          <div style="font-size:12px;color:#64748b;">${escapeText(record.jobRoleLabel)} • ${escapeText(formatDateShortIndo(record.periodDate))}</div>
+        </div>
+        <div style="display:flex;gap:12px;margin-top:18px;">
+          <div style="flex:1;border-radius:16px;background:#eef2ff;border:1px solid #c7d2fe;padding:16px;">
+            <div style="font-size:10px;font-weight:800;color:#4338ca;text-transform:uppercase;">Skor Evaluasi AI</div>
+            <div style="margin-top:4px;font-size:34px;font-weight:900;color:#312e81;">${record.score}/100</div>
+            <div style="font-size:12px;font-weight:800;color:#059669;">Predikat ${escapeText(record.grade)}</div>
+          </div>
+          <div style="flex:1.5;border-radius:16px;background:#f8fafc;border:1px solid #e2e8f0;padding:16px;">
+            <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Ringkasan Evaluasi AI</div>
+            <div style="margin-top:7px;font-size:12px;line-height:1.6;color:#334155;">${escapeText(record.executiveSummary)}</div>
+          </div>
+        </div>
+        ${imageHtml}
+        <h2 style="margin:20px 0 10px;font-size:15px;color:#312e81;">Metrik &amp; Hasil Kerja</h2>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;">${metricCards}</div>
+        ${record.linkUrl ? `
+          <div style="margin-top:18px;border:1px solid #c7d2fe;border-radius:14px;padding:12px;background:#eef2ff;">
+            <div style="font-size:10px;font-weight:800;color:#4338ca;text-transform:uppercase;">Tautan Live Output</div>
+            <div style="margin-top:5px;font-size:11px;color:#1d4ed8;word-break:break-all;">${escapeText(record.linkUrl)}</div>
+          </div>
+        ` : ''}
+        <h2 style="margin:20px 0 8px;font-size:15px;color:#312e81;">Catatan Pekerjaan</h2>
+        <div style="border:1px solid #e2e8f0;border-radius:14px;padding:14px;background:#f8fafc;font-size:12px;line-height:1.65;color:#334155;">
+          ${escapeText(record.notes || 'Tidak ada catatan tambahan.')}
+        </div>
+        <div style="margin-top:22px;border-top:1px solid #e2e8f0;padding-top:10px;font-size:10px;color:#94a3b8;text-align:right;">
+          BuktiKerja • Laporan bukti pekerjaan • ${escapeText(formatDateFullIndo(record.createdAt.slice(0, 10)))}
+        </div>
+      `;
+
+      document.body.appendChild(report);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const canvas = await html2canvas(report, {
+        scale: 1.7,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+      report.remove();
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+      const margin = 10;
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const contentWidth = pageWidth - margin * 2;
+      const contentHeight = pageHeight - margin * 2;
+      const renderedHeight = (canvas.height * contentWidth) / canvas.width;
+      const finalHeight = Math.min(renderedHeight, contentHeight);
+      const finalWidth = (canvas.width * finalHeight) / canvas.height;
+      const offsetX = margin + (contentWidth - finalWidth) / 2;
+
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.96), 'JPEG', offsetX, margin, finalWidth, finalHeight, undefined, 'FAST');
+      pdf.setProperties({
+        title: `Review Bukti Kerja - ${record.reportTitle}`,
+        subject: 'Laporan bukti pekerjaan BuktiKerja',
+      });
+
+      const safeTitle = record.reportTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/gi, '-')
+        .replace(/^-|-$/g, '') || 'bukti-kerja';
+      pdf.save(`Review-Bukti-Kerja-${safeTitle}-${record.periodDate}.pdf`);
+      showToast('Laporan PDF review bukti kerja berhasil diunduh');
+    } catch (error) {
+      document.querySelectorAll('body > div').forEach((element) => {
+        if ((element as HTMLElement).style.left === '-10000px') element.remove();
+      });
+      console.error(error);
+      showToast('Gagal membuat laporan PDF bukti kerja');
+    }
   };
 
   const handleDeleteAppraisal = (id: string) => {
@@ -10429,6 +10603,12 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         </a>
                       )}
                       <p className="text-xs leading-relaxed text-slate-700">{currentAppraisal.executiveSummary}</p>
+                      {currentAppraisal.industryBenchmarkReview && (
+                        <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/70 p-3">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-indigo-700">Evaluasi AI & Tolak Ukur</div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-700">{currentAppraisal.industryBenchmarkReview}</p>
+                        </div>
+                      )}
                       <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {Object.entries(currentAppraisal.metrics).slice(0, 8).map(([key, value]) => (
                           <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
@@ -10437,6 +10617,44 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           </div>
                         ))}
                       </div>
+                      {(currentAppraisal.strengths?.length > 0 ||
+                        currentAppraisal.improvements?.length > 0 ||
+                        currentAppraisal.tacticalRecommendations?.length > 0) && (
+                        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          {currentAppraisal.strengths?.length > 0 && (
+                            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                              <div className="text-[10px] font-black uppercase text-emerald-700">Pencapaian</div>
+                              <ul className="mt-1.5 space-y-1 text-[10px] leading-relaxed text-slate-700">
+                                {currentAppraisal.strengths.slice(0, 3).map((item, index) => <li key={index}>• {item}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                          {currentAppraisal.improvements?.length > 0 && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                              <div className="text-[10px] font-black uppercase text-amber-700">Perbaikan</div>
+                              <ul className="mt-1.5 space-y-1 text-[10px] leading-relaxed text-slate-700">
+                                {currentAppraisal.improvements.slice(0, 3).map((item, index) => <li key={index}>• {item}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                          {currentAppraisal.tacticalRecommendations?.length > 0 && (
+                            <div className="rounded-xl border border-violet-200 bg-violet-50 p-3">
+                              <div className="text-[10px] font-black uppercase text-violet-700">Aksi Prioritas</div>
+                              <ol className="mt-1.5 space-y-1 text-[10px] leading-relaxed text-slate-700">
+                                {currentAppraisal.tacticalRecommendations.slice(0, 3).map((item, index) => <li key={index}>{index + 1}. {item}</li>)}
+                              </ol>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadEvidencePdf(currentAppraisal)}
+                        className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-black text-white hover:bg-slate-800"
+                      >
+                        <Download className="h-4 w-4" />
+                        Unduh PDF Review Bukti Kerja
+                      </button>
                     </div>
                   ) : (
                     <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
@@ -10455,6 +10673,17 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       Klik satu baris untuk memunculkan preview pekerjaan.
                     </p>
                   </div>
+                  <div className="flex w-full items-center gap-2 sm:w-auto">
+                    {currentAppraisal && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadEvidencePdf(currentAppraisal)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        PDF
+                      </button>
+                    )}
                   <div className="relative w-full sm:w-72">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <input
@@ -10464,6 +10693,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
                     />
                   </div>
+                </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] border-collapse text-left text-xs">
@@ -10479,6 +10709,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         ))}
                         <th className="border-b border-r border-slate-200 px-3 py-3 text-center">Skor AI</th>
                         <th className="border-b border-slate-200 px-3 py-3">Bukti</th>
+                        <th className="w-24 border-b border-slate-200 px-3 py-3 text-center">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -10550,6 +10781,34 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                               ) : (
                                 <span className="text-[10px] text-slate-400">Tanpa file</span>
                               )}
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    openEditEvidence(record);
+                                  }}
+                                  className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                                  title="Edit bukti"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (window.confirm(`Hapus bukti "${record.reportTitle}"?`)) {
+                                      handleDeleteAppraisal(record.id);
+                                    }
+                                  }}
+                                  className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                                  title="Hapus bukti"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -15886,24 +16145,6 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </div>
       </nav>
 
-      <div className="hidden lg:block fixed bottom-6 right-6 z-40 print:hidden">
-        <button
-          type="button"
-          onClick={() => {
-            if (activeMainTab !== 'voice_ai') {
-              setActiveMainTab('voice_ai');
-            } else {
-              openVoiceModal();
-            }
-          }}
-          className="inline-flex items-center gap-2.5 px-4 py-3 rounded-full bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold text-xs sm:text-sm shadow-xl shadow-indigo-500/30 border border-indigo-400/40 transition-transform active:scale-95 group"
-          title="Buka Studio Record Voice to Text & Rangkuman AI PRO"
-        >
-          <Mic className="w-4 h-4 sm:w-5 sm:h-5 text-white animate-pulse" />
-          <span>Record Voice to Text</span>
-        </button>
-      </div>
-
       {/* MODAL REKAM SUARA & KESIMPULAN AI */}
       {isVoiceModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -17065,41 +17306,157 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         );
       })()}
 
-            {/* TOMBOL FLOATING BULETAN BEREFEK FREKUENSI (DAPAT DIKLIK KAPAN SAJA & OTOMATIS POP-UP SAAT 1 MENIT) */}
-      {!isStandaloneAppRunning && (
-        <div className="fixed bottom-4 left-4 z-40 print:hidden flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setIsFrequencyShortcutModalOpen(true)}
-            className="group relative w-14 h-14 rounded-full bg-slate-950 text-white shadow-2xl shadow-cyan-500/30 border-2 border-cyan-400/70 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-all"
-            title="Buat Pintasan App ke Desktop / Dock / Home Screen (Pop-Up Frekuensi)"
-          >
-            {/* Gelombang Frekuensi Melingkar di Sekeliling Buletan */}
-            <span className="absolute inset-0 rounded-full border-2 border-cyan-400/60 animate-freq-ripple-1 pointer-events-none" />
-            <span className="absolute inset-0 rounded-full border-2 border-purple-500/50 animate-freq-ripple-2 pointer-events-none" />
-            <span className="absolute inset-0 rounded-full border border-emerald-400/50 animate-freq-ripple-3 pointer-events-none" />
-
-            {/* Ikon Unik atau Equalizer Frekuensi di Dalam Buletan */}
-            {uniqueAppIconUrl ? (
-              <img
-                src={uniqueAppIconUrl}
-                alt="BuktiKerja Pulse Icon"
-                className="w-10 h-10 rounded-full object-cover shadow-inner"
-              />
-            ) : (
-              <AudioWaveform className="w-6 h-6 text-cyan-300 animate-pulse" />
-            )}
-
-            {/* Indikator Detik Menuju 1 Menit (60d) atau Badge APP */}
-            <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full bg-gradient-to-r from-cyan-500 to-indigo-600 text-[8.5px] font-black text-white border border-white/60 shadow-sm">
-              {sessionActiveSeconds < 60 ? `${60 - sessionActiveSeconds}s` : 'APP'}
-            </span>
-          </button>
+      {editingEvidenceRecord && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-4">
+          <div
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+            onClick={() => setEditingEvidenceRecord(null)}
+          />
+          <div className="relative z-10 max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
+              <div>
+                <div className="text-[10px] font-black uppercase tracking-wider text-violet-600">Edit bukti kerja</div>
+                <h3 className="mt-0.5 text-sm font-black text-slate-900">Perbarui setiap kolom</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEvidenceRecord(null)}
+                className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Nama output pekerjaan</label>
+                <input
+                  value={editEvidenceTitle}
+                  onChange={(event) => setEditEvidenceTitle(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Tanggal</label>
+                <input
+                  type="date"
+                  value={editEvidenceDate}
+                  onChange={(event) => setEditEvidenceDate(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                />
+              </div>
+              {workEvidenceProfile?.fields.map((field) => (
+                <div key={field.key}>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">{field.label}</label>
+                  <input
+                    type={field.type === 'number' ? 'number' : 'text'}
+                    value={editEvidenceMetrics[field.key] || ''}
+                    onChange={(event) =>
+                      setEditEvidenceMetrics((values) => ({
+                        ...values,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                  />
+                </div>
+              ))}
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Tautan live output</label>
+                <input
+                  value={editEvidenceLink}
+                  onChange={(event) => setEditEvidenceLink(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Catatan pekerjaan</label>
+                <textarea
+                  rows={4}
+                  value={editEvidenceNotes}
+                  onChange={(event) => setEditEvidenceNotes(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-800"
+                />
+              </div>
+            </div>
+            <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 py-4">
+              <button
+                type="button"
+                onClick={() => setEditingEvidenceRecord(null)}
+                className="rounded-xl px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={saveEditedEvidence}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-black text-white hover:bg-violet-700"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Simpan Perubahan
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* POP-UP BULETAN BEREFEK FREKUENSI (MUNCUL OTOMATIS SAAT 1 MENIT DI APP WEB UNTUK PINTASAN DESKTOP / DOCK / MOBILE) */}
       {isFrequencyShortcutModalOpen && (
+        <div className="fixed inset-0 z-[90] flex items-end justify-center p-3 sm:items-center sm:p-4 print:hidden">
+          <button
+            type="button"
+            aria-label="Tutup pengingat pintasan"
+            onClick={() => setIsFrequencyShortcutModalOpen(false)}
+            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+          />
+          <div className="relative w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-start gap-3">
+              {uniqueAppIconUrl ? (
+                <img src={uniqueAppIconUrl} alt="Ikon BuktiKerja" className="h-12 w-12 shrink-0 rounded-2xl border border-slate-200 object-cover" />
+              ) : (
+                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-600 text-white">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-indigo-600">Pintasan BuktiKerja</div>
+                <h3 className="mt-0.5 text-sm font-black text-slate-900">Pasang aplikasi untuk akses cepat</h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                  {detectedShortcutOS === 'ios'
+                    ? 'Gunakan menu Share lalu Tambah ke Layar Utama.'
+                    : detectedShortcutOS === 'android'
+                      ? 'Gunakan menu browser lalu Tambahkan ke Layar Utama.'
+                      : 'Buka aplikasi penuh dari Desktop atau Dock.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFrequencyShortcutModalOpen(false)}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCreateNativeAppShortcut(detectedShortcutOS)}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700"
+            >
+              {deferredPwaPrompt ? <Download className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
+              <span>
+                {deferredPwaPrompt
+                  ? 'Pasang Aplikasi'
+                  : detectedShortcutOS === 'ios'
+                    ? 'Lihat Cara Pasang'
+                    : 'Buat Pintasan'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* LEGACY POP-UP DI NONAKTIFKAN: popup pintasan memakai model ringkas di atas */}
+      {false && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
           {/* Backdrop Gelap dengan Efek Blur Kosmik */}
           <div
