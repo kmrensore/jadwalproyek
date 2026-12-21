@@ -1698,7 +1698,7 @@ export default function App() {
 
   // State UI Umum
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // Handler Pengiriman Chatbot AI Gemini Terfilter ID Owner
   const handleSendAIChatMessage = (customText?: string) => {
@@ -2557,9 +2557,15 @@ export default function App() {
   };
 
   const showToast = (msg: string) => {
-    setToastMessage(msg);
+    const type: 'success' | 'error' | 'info' = /(gagal|error|kesalahan|tidak berhasil|terjadi kendala|berikan izin|belum diizinkan|tidak ada)/i.test(msg)
+      ? 'error'
+      : /(peringatan|harap|silakan|pastikan|opsi|pilih)/i.test(msg)
+        ? 'info'
+        : 'success';
+
+    setToastMessage({ message: msg, type });
     setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
+      setToastMessage((prev) => (prev?.message === msg ? null : prev));
     }, 3200);
   };
 
@@ -6151,9 +6157,59 @@ export default function App() {
     <div className="h-screen w-full bg-slate-50 text-slate-900 flex flex-col font-sans print:bg-white overflow-hidden">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 border border-slate-700 print:hidden">
-          <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span>{toastMessage}</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className={`toast-enter fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:w-[min(420px,calc(100vw-40px))] z-[80] print:hidden overflow-hidden rounded-2xl border px-4 py-3.5 shadow-2xl backdrop-blur-xl ${
+            toastMessage.type === 'success'
+              ? 'border-emerald-200/90 bg-white/95 text-slate-800'
+              : toastMessage.type === 'error'
+                ? 'border-rose-200/90 bg-white/95 text-slate-800'
+                : 'border-indigo-200/90 bg-white/95 text-slate-800'
+          }`}
+        >
+          <div className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-transparent via-current to-transparent opacity-20" />
+          <div className="flex items-center gap-3">
+            <div
+              className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full ${
+                toastMessage.type === 'success'
+                  ? 'bg-emerald-100 text-emerald-600'
+                  : toastMessage.type === 'error'
+                    ? 'bg-rose-100 text-rose-600'
+                    : 'bg-indigo-100 text-indigo-600'
+              }`}
+            >
+              {toastMessage.type === 'success' ? (
+                <div className="toast-check">
+                  <Check className="h-5 w-5" strokeWidth={3} />
+                </div>
+              ) : toastMessage.type === 'error' ? (
+                <AlertCircle className="toast-icon h-5 w-5" strokeWidth={2.4} />
+              ) : (
+                <BellRing className="toast-icon h-5 w-5" strokeWidth={2.4} />
+              )}
+            </div>
+            <span className="min-w-0 flex-1 text-sm font-bold leading-snug">{toastMessage.message}</span>
+            <button
+              type="button"
+              aria-label="Tutup notifikasi"
+              onClick={() => setToastMessage(null)}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="toast-progress mt-3 h-0.5 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className={`h-full origin-left rounded-full ${
+                toastMessage.type === 'success'
+                  ? 'bg-emerald-500'
+                  : toastMessage.type === 'error'
+                    ? 'bg-rose-500'
+                    : 'bg-indigo-500'
+              }`}
+            />
+          </div>
         </div>
       )}
 
@@ -14444,16 +14500,21 @@ export default function App() {
               {/* Alert Feedback */}
               {accountFeedback && (
                 <div
-                  className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 border ${
+                  role="status"
+                  className={`toast-enter p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 border ${
                     accountFeedback.type === 'success'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : 'bg-rose-50 text-rose-800 border-rose-200'
                   }`}
                 >
                   {accountFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="toast-check grid h-7 w-7 shrink-0 place-items-center rounded-full bg-emerald-100">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    </div>
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div className="toast-icon grid h-7 w-7 shrink-0 place-items-center rounded-full bg-rose-100">
+                      <AlertCircle className="w-4 h-4 text-rose-600" />
+                    </div>
                   )}
                   <span>{accountFeedback.message}</span>
                 </div>
