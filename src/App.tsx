@@ -1481,6 +1481,7 @@ export default function App() {
   const [evidenceSetupRole, setEvidenceSetupRole] = useState<string>('');
   const [evidenceSetupOutput, setEvidenceSetupOutput] = useState<string>('');
   const [evidenceDynamicValues, setEvidenceDynamicValues] = useState<Record<string, string>>({});
+  const [evidenceSearchQuery, setEvidenceSearchQuery] = useState<string>('');
   const [isGeneratingEvidenceLayout, setIsGeneratingEvidenceLayout] = useState<boolean>(false);
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -5429,6 +5430,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         setSavedAppraisals(updated);
       }
       setCurrentAppraisal(newRecord);
+      setEvidenceDynamicValues({});
+      setEvidenceUploadFile(null);
+      setAppraisalScreenshotUrl(null);
+      setAppraisalScreenshotName('');
+      setAppraisalLinkUrl('');
+      setAppraisalNotes('');
+      setEvidenceProjectId('');
       setIsEvaluatingAppraisal(false);
       showToast('⚡ Penilaian Kinerja AI PRO berhasil diterbitkan!');
     }, 1500);
@@ -10399,7 +10407,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     <div className="rounded-3xl border border-violet-200 bg-white p-5 shadow-sm">
                       <div className="mb-4 flex items-center justify-between border-b border-violet-100 pb-3">
                         <div>
-                          <div className="text-[10px] font-black uppercase tracking-wider text-violet-600">Bukti terbaru</div>
+                          <div className="text-[10px] font-black uppercase tracking-wider text-violet-600">Preview pekerjaan terpilih</div>
                           <h3 className="mt-0.5 text-sm font-black text-slate-900">{currentAppraisal.reportTitle}</h3>
                         </div>
                         <span className="rounded-full bg-violet-100 px-2.5 py-1 text-xs font-black text-violet-700">
@@ -10408,6 +10416,17 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       </div>
                       {currentAppraisal.screenshotUrl && (
                         <img src={currentAppraisal.screenshotUrl} alt="Bukti pekerjaan" className="mb-4 max-h-48 w-full rounded-2xl bg-slate-900 object-contain" />
+                      )}
+                      {currentAppraisal.linkUrl && (
+                        <a
+                          href={currentAppraisal.linkUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mb-4 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Buka tautan live output
+                        </a>
                       )}
                       <p className="text-xs leading-relaxed text-slate-700">{currentAppraisal.executiveSummary}</p>
                       <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -10426,29 +10445,132 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     </div>
                   )}
 
-                  <div className="rounded-3xl border border-slate-200 bg-white p-5">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">Riwayat Bukti Kerja</h3>
-                    {savedAppraisals.length === 0 ? (
-                      <p className="mt-3 text-xs text-slate-400">Riwayat belum tersedia.</p>
-                    ) : (
-                      <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
-                        {savedAppraisals.slice(0, 12).map((record) => (
-                          <button
-                            key={record.id}
-                            type="button"
-                            onClick={() => setCurrentAppraisal(record)}
-                            className="flex w-full items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left hover:border-violet-300"
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-bold text-slate-800">{record.reportTitle}</div>
-                              <div className="mt-1 text-[10px] text-slate-500">{record.jobRoleLabel} • {formatDateShortIndo(record.periodDate)}</div>
-                            </div>
-                            <span className="shrink-0 rounded-lg bg-white px-2 py-1 text-[10px] font-black text-violet-700">{record.score}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                </div>
+              </div>
+              <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
+                <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">Spreadsheet Bukti Kerja</h3>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Klik satu baris untuk memunculkan preview pekerjaan.
+                    </p>
                   </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={evidenceSearchQuery}
+                      onChange={(event) => setEvidenceSearchQuery(event.target.value)}
+                      placeholder="Cari bukti, tanggal, atau nilai..."
+                      className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                    />
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                    <thead className="sticky top-0 z-10 bg-slate-100 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                      <tr>
+                        <th className="w-12 border-b border-r border-slate-200 px-3 py-3 text-center">No</th>
+                        <th className="border-b border-r border-slate-200 px-3 py-3">Output Pekerjaan</th>
+                        <th className="border-b border-r border-slate-200 px-3 py-3">Tanggal</th>
+                        {workEvidenceProfile.fields.slice(0, 4).map((field) => (
+                          <th key={field.key} className="border-b border-r border-slate-200 px-3 py-3">
+                            {field.label}
+                          </th>
+                        ))}
+                        <th className="border-b border-r border-slate-200 px-3 py-3 text-center">Skor AI</th>
+                        <th className="border-b border-slate-200 px-3 py-3">Bukti</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {savedAppraisals
+                        .filter((record) => {
+                          const haystack = [
+                            record.reportTitle,
+                            record.periodDate,
+                            record.notes || '',
+                            ...Object.values(record.metrics).map((value) => String(value)),
+                          ].join(' ').toLowerCase();
+                          return haystack.includes(evidenceSearchQuery.toLowerCase().trim());
+                        })
+                        .map((record, index) => (
+                          <tr
+                            key={record.id}
+                            onClick={() => setCurrentAppraisal(record)}
+                            className={`cursor-pointer border-b border-slate-100 transition-colors ${
+                              currentAppraisal?.id === record.id
+                                ? 'bg-violet-50'
+                                : 'bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <td className="border-r border-slate-100 px-3 py-3 text-center font-bold text-slate-400">{index + 1}</td>
+                            <td className="max-w-[220px] border-r border-slate-100 px-3 py-3">
+                              <div className="truncate font-bold text-slate-900">{record.reportTitle}</div>
+                              <div className="mt-0.5 truncate text-[10px] text-slate-500">{record.jobRoleLabel}</div>
+                            </td>
+                            <td className="whitespace-nowrap border-r border-slate-100 px-3 py-3 text-slate-600">
+                              {formatDateShortIndo(record.periodDate)}
+                            </td>
+                            {workEvidenceProfile.fields.slice(0, 4).map((field) => (
+                              <td key={field.key} className="max-w-[150px] border-r border-slate-100 px-3 py-3 text-slate-700">
+                                <span className="line-clamp-2">{String(record.metrics[field.label] || '-')}</span>
+                              </td>
+                            ))}
+                            <td className="border-r border-slate-100 px-3 py-3 text-center">
+                              <span className={`inline-flex min-w-12 justify-center rounded-full px-2 py-1 text-[10px] font-black ${
+                                record.score >= 85
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : record.score >= 70
+                                    ? 'bg-amber-100 text-amber-700'
+                                    : 'bg-rose-100 text-rose-700'
+                              }`}>
+                                {record.score}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3">
+                              {record.screenshotUrl ? (
+                                <div className="flex items-center gap-2">
+                                  <img
+                                    src={record.screenshotUrl}
+                                    alt=""
+                                    className="h-9 w-12 rounded-lg border border-slate-200 bg-slate-900 object-cover"
+                                  />
+                                  <span className="text-[10px] font-bold text-emerald-700">Ada</span>
+                                </div>
+                              ) : record.linkUrl ? (
+                                <a
+                                  href={record.linkUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(event) => event.stopPropagation()}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:underline"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Buka
+                                </a>
+                              ) : (
+                                <span className="text-[10px] text-slate-400">Tanpa file</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                  </table>
+                  {savedAppraisals.filter((record) => {
+                    const haystack = [
+                      record.reportTitle,
+                      record.periodDate,
+                      record.notes || '',
+                      ...Object.values(record.metrics).map((value) => String(value)),
+                    ].join(' ').toLowerCase();
+                    return haystack.includes(evidenceSearchQuery.toLowerCase().trim());
+                  }).length === 0 && (
+                    <div className="border-t border-slate-200 py-10 text-center">
+                      <FileText className="mx-auto h-7 w-7 text-slate-300" />
+                      <p className="mt-2 text-xs font-bold text-slate-500">
+                        Belum ada bukti yang sesuai dengan pencarian.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
               </>
