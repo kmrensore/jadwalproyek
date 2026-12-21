@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import {
   Calendar,
   Calendar as CalendarIcon,
@@ -6043,29 +6045,55 @@ export default function App() {
     ].join('\n');
   };
 
-  const handleDownloadAIReport = (format: 'txt' | 'md' | 'html') => {
+  const handleDownloadAIReport = async (format: 'txt' | 'md' | 'html' = 'html') => {
     if (!reportData || !aiReportSummary) return;
     const safeOwner = (reportData.owner.fullName || 'user')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     const baseFilename = `Ringkasan-AI-Laporan-${safeOwner}-${reportData.startDate}-sd-${reportData.endDate}`;
+    const escapeHtml = (value: unknown) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
 
-    if (format === 'txt' || format === 'md') {
-      const contentStr = buildAIReportMarkdownText();
-      const blob = new Blob([contentStr], {
-        type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${baseFilename}.${format}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast(`Ringkasan AI Laporan (.${format}) berhasil diunduh!`);
-      return;
-    }
+    const photoEntries: Array<{ url: string; title: string; date: string; time: string | undefined }> =
+      reportData.userAttendance.flatMap((record) => [
+        record.checkInPhoto
+          ? { url: record.checkInPhoto, title: 'Foto Masuk', date: record.date, time: record.checkInTime || undefined }
+          : null,
+        record.checkOutPhoto
+          ? { url: record.checkOutPhoto, title: 'Foto Pulang', date: record.date, time: record.checkOutTime || undefined }
+          : null,
+      ]).filter((photo): photo is { url: string; title: string; date: string; time: string | undefined } => photo !== null);
+
+    const toEmbeddedImage = async (url: string) => {
+      try {
+        if (url.startsWith('data:image/')) return url;
+        const response = await fetch(url);
+        if (!response.ok) return '';
+        const blob = await response.blob();
+        return await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        return '';
+      }
+    };
+
+    const embeddedPhotos = (
+      await Promise.all(
+        photoEntries.map(async (photo) => ({
+          ...photo,
+          dataUrl: await toEmbeddedImage(photo.url),
+        }))
+      )
+    ).filter((photo) => photo.dataUrl);
 
     // Format HTML Dokumen Siap Buka / Cetak
     const htmlDoc = `<!doctype html>
@@ -6075,40 +6103,82 @@ export default function App() {
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Ringkasan AI Laporan Kinerja - ${reportData.owner.fullName}</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px 16px; line-height: 1.6; }
-  .card { max-width: 820px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 32px; box-shadow: 0 10px 30px rgba(15,23,42,0.06); }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif; background: #f1f5f9; color: #0f172a; margin: 0; padding: 32px 16px; line-height: 1.55; }
+  .card { max-width: 980px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 32px; box-shadow: 0 10px 30px rgba(15,23,42,0.06); }
   .badge { display: inline-block; background: #eef2ff; color: #4338ca; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
   h1 { font-size: 22px; margin: 10px 0 4px; }
   .meta { color: #475569; font-size: 13px; margin-bottom: 24px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 18px 0 24px; }
   .kpi { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px; }
   .kpi-label { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 700; }
   .kpi-val { font-size: 22px; font-weight: 800; color: #1e293b; margin-top: 4px; }
-  h2 { font-size: 15px; color: #312e81; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-top: 22px; }
+  h2 { font-size: 16px; color: #312e81; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; margin-top: 28px; }
   ul, ol { padding-left: 20px; font-size: 14px; }
   li { margin-bottom: 6px; }
-  .exec { background: #eef2ff; border-left: 4px solid #4f46e5; padding: 14px 16px; border-radius: 10px; font-size: 14px; }
+  .conclusion { border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px; background: #f8fafc; }
+  .conclusion h3 { margin: 0 0 10px; font-size: 14px; }
+  .conclusion p { margin: 0 0 8px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+  th { background: #f1f5f9; text-transform: uppercase; font-size: 10px; }
+  .bar { height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+  .bar > div { height: 100%; border-radius: 999px; background: #4f46e5; }
+  .photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .photo { border: 1px solid #e2e8f0; border-radius: 14px; padding: 8px; background: #f8fafc; }
+  .photo img { width: 100%; max-height: 260px; object-fit: contain; border-radius: 10px; background: #0f172a; }
+  .photo small { display: block; margin-top: 6px; color: #64748b; }
+  @media print { body { background: #fff; padding: 0; } .card { border: 0; box-shadow: none; max-width: none; } }
 </style>
 </head>
 <body>
   <div class="card">
-    <span class="badge">Ringkasan AI Laporan Kinerja • JadwalPro</span>
-    <h1>${reportData.owner.fullName}</h1>
-    <div class="meta">Periode: <strong>${formatDateShortIndo(reportData.startDate)} s/d ${formatDateShortIndo(reportData.endDate)}</strong> • Skor: <strong>${reportData.performanceScore}/100 (${aiReportSummary.predikat})</strong></div>
+    <span class="badge">Paket Lengkap Laporan Kinerja • JadwalPro</span>
+    <h1>${escapeHtml(reportData.owner.fullName)}</h1>
+    <div class="meta">Periode: <strong>${escapeHtml(formatDateShortIndo(reportData.startDate))} s/d ${escapeHtml(formatDateShortIndo(reportData.endDate))}</strong> • Skor: <strong>${reportData.performanceScore}/100 (${escapeHtml(aiReportSummary.predikat)})</strong></div>
     <div class="grid">
       <div class="kpi"><div class="kpi-label">Skor Kinerja</div><div class="kpi-val">${reportData.performanceScore}/100</div></div>
       <div class="kpi"><div class="kpi-label">Tugas Selesai</div><div class="kpi-val">${reportData.finishedTasks}/${reportData.totalTasks} (${aiReportSummary.completionRate}%)</div></div>
       <div class="kpi"><div class="kpi-label">Kehadiran</div><div class="kpi-val">${reportData.totalHadir} Hari</div></div>
       <div class="kpi"><div class="kpi-label">Jam Kerja Bersih</div><div class="kpi-val">${reportData.totalHours} Jam</div></div>
     </div>
-    <h2>1. Ringkasan Eksekutif AI</h2>
-    <div class="exec">${aiReportSummary.executiveSummary}</div>
-    <h2>2. Sorotan Kekuatan &amp; Pencapaian</h2>
-    <ul>${aiReportSummary.strengths.map((s) => `<li>${s}</li>`).join('')}</ul>
-    <h2>3. Temuan Kendala &amp; Evaluasi Risiko</h2>
-    <ul>${aiReportSummary.risksAndFindings.map((r) => `<li>${r}</li>`).join('')}</ul>
-    <h2>4. Rekomendasi Aksi Prioritas</h2>
-    <ol>${aiReportSummary.recommendations.map((rec) => `<li>${rec}</li>`).join('')}</ol>
+    <h2>Kesimpulan Utama</h2>
+    <div class="grid">
+      <section class="conclusion">
+        <h3>Kesimpulan 1 — Proyek &amp; Cabang Program</h3>
+        ${reportData.projectBreakdown.map((p) =>
+          `<p><strong>${escapeHtml(p.name)}</strong>: ${p.finished}/${p.count} tugas tuntas.</p>` +
+          (p.programs.length
+            ? `<p>${p.programs.map((program) => `${escapeHtml(program.name)} (${program.finished}/${program.count} tuntas)`).join(' • ')}</p>`
+            : '')
+        ).join('')}
+        ${reportData.projectBreakdown.length === 0 ? '<p>Belum ada pekerjaan proyek pada periode ini.</p>' : ''}
+      </section>
+      <section class="conclusion">
+        <h3>Kesimpulan 2 — Produktivitas &amp; Disiplin</h3>
+        <p>Indeks produktivitas <strong>${reportData.performanceScore}%</strong>; tugas selesai <strong>${reportData.finishedTasks}/${reportData.totalTasks}</strong>.</p>
+        <p>Jam bersih <strong>${reportData.totalHours} jam</strong>: reguler ${reportData.totalRegularHours} jam, lembur ${reportData.totalOvertimeHours} jam dari target ${reportData.targetPeriodHours} jam.</p>
+        <p>Hadir ${reportData.totalHadir} hari; izin ${reportData.totalIzin}, cuti ${reportData.totalCuti}, dan sakit ${reportData.totalSakit} hari.</p>
+      </section>
+      <section class="conclusion">
+        <h3>Kesimpulan 3 — Kendala &amp; Evaluasi Risiko</h3>
+        <p><strong>Temuan:</strong></p>
+        <ul>${aiReportSummary.risksAndFindings.map((risk) => `<li>${escapeHtml(risk)}</li>`).join('')}</ul>
+        <p><strong>Aksi prioritas:</strong></p>
+        <ol>${aiReportSummary.recommendations.map((recommendation) => `<li>${escapeHtml(recommendation)}</li>`).join('')}</ol>
+      </section>
+    </div>
+    <h2>Matriks Beban Kerja &amp; Kontribusi Proyek</h2>
+    <table>
+      <thead><tr><th>Proyek / Cabang Program</th><th>Tugas</th><th>Tuntas</th><th>Penyelesaian</th><th>Kontribusi</th></tr></thead>
+      <tbody>${reportData.projectBreakdown.map((project) =>
+        `<tr><td><strong>${escapeHtml(project.name)}</strong></td><td>${project.count}</td><td>${project.finished}</td><td>${project.completionPercent}%<div class="bar"><div style="width:${project.completionPercent}%"></div></div></td><td>${project.contributionPercent}%</td></tr>` +
+        project.programs.map((program) => `<tr><td>↳ ${escapeHtml(program.name)}</td><td>${program.count}</td><td>${program.finished}</td><td>${program.completionPercent}%<div class="bar"><div style="width:${program.completionPercent}%"></div></div></td><td>${program.contributionPercent}%</td></tr>`).join('')
+      ).join('')}</tbody>
+    </table>
+    <h2>Bukti Foto Absensi</h2>
+    ${embeddedPhotos.length
+      ? `<div class="photos">${embeddedPhotos.map((photo) => `<div class="photo"><img src="${photo.dataUrl}" alt="${escapeHtml(photo.title)} ${escapeHtml(photo.date)}" /><small>${escapeHtml(photo.title)} • ${escapeHtml(photo.date)} ${escapeHtml(photo.time || '')}</small></div>`).join('')}</div>`
+      : '<p>Tidak ada bukti foto pada periode laporan ini.</p>'}
   </div>
 </body>
 </html>`;
@@ -6122,6 +6192,91 @@ export default function App() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     showToast('Dokumen Ringkasan AI Laporan (.html) berhasil diunduh!');
+  };
+
+  const handleDownloadPDFReport = async () => {
+    if (!reportData) return;
+
+    const reportElement = document.getElementById('report-pdf-document');
+    if (!reportElement) {
+      showToast('Dokumen laporan belum siap untuk diunduh');
+      return;
+    }
+
+    showToast('Menyiapkan laporan PDF...');
+
+    try {
+      const canvas = await html2canvas(reportElement, {
+        scale: 1.8,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        windowWidth: reportElement.scrollWidth,
+      });
+
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
+
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const imageWidth = pageWidth;
+      const imagePageHeight = (canvas.height * pageWidth) / canvas.width;
+      const slicesPerPage = Math.ceil(pageHeight / (imagePageHeight / canvas.height));
+      let position = 0;
+      let pageIndex = 0;
+
+      while (position < canvas.height) {
+        const sliceHeight = Math.min(slicesPerPage, canvas.height - position);
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = sliceHeight;
+
+        const context = sliceCanvas.getContext('2d');
+        if (!context) break;
+
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        context.drawImage(
+          canvas,
+          0,
+          position,
+          canvas.width,
+          sliceHeight,
+          0,
+          0,
+          canvas.width,
+          sliceHeight
+        );
+
+        const renderedHeight = (sliceHeight * pageWidth) / canvas.width;
+        if (pageIndex > 0) pdf.addPage();
+        pdf.addImage(
+          sliceCanvas.toDataURL('image/jpeg', 0.92),
+          'JPEG',
+          0,
+          0,
+          imageWidth,
+          renderedHeight
+        );
+
+        position += sliceHeight;
+        pageIndex += 1;
+      }
+
+      const safeOwner = (reportData.owner.fullName || 'user')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      pdf.save(`Laporan-Kinerja-${safeOwner}-${reportData.startDate}-sd-${reportData.endDate}.pdf`);
+      showToast('Laporan PDF berhasil diunduh');
+    } catch (error) {
+      console.error(error);
+      showToast('Gagal membuat laporan PDF');
+    }
   };
 
   const handlePrintReport = () => {
@@ -8408,55 +8563,25 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Baris Tombol Aksi Laporan (Grid Responsif Rapi di Mobile, Tablet & Desktop) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-3 border-t border-slate-100 w-full">
+                {/* Satu paket laporan gabungan: ringkasan, matrik, grafik, dan bukti foto */}
+                <div className="pt-3 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={copyReportSummary}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
+                    onClick={() => void handleDownloadPDFReport()}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-extrabold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-lg shadow-indigo-500/20 transition-all cursor-pointer"
+                    title="Unduh satu paket laporan lengkap dalam format PDF"
                   >
-                    <Copy className="w-3.5 h-3.5 shrink-0" />
-                    <span>Salin Ringkasan</span>
+                    <Download className="w-4 h-4" />
+                    <span>Unduh Paket Laporan PDF</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsPhotoGalleryModalOpen(true)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 shadow-2xs transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span>Bukti Foto &amp; Unduh</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadCompleteExcel}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-                    title="Unduh laporan lengkap dinamis dalam format Excel (.xlsx)"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                    <span>Unduh Excel Lengkap</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadAIReport('html')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-                    title="Unduh ringkasan laporan lengkap dalam format HTML"
-                  >
-                    <Presentation className="w-3.5 h-3.5 text-amber-100 shrink-0" />
-                    <span>Unduh Ringkasan (.HTML)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintReport}
-                    className="w-full sm:col-span-2 lg:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5 shrink-0" />
-                    <span>Cetak / Unduh PDF</span>
-                  </button>
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    Semua kesimpulan, matrik proyek, grafik, dan bukti foto tersedia dalam satu file PDF siap dibagikan.
+                  </p>
                 </div>
               </div>
 
               {/* DOKUMEN LAPORAN RINCI (LAYOUT CETAK PDF PROFESIONAL) */}
-              <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm space-y-7 print:border-none print:shadow-none print:p-0 print:m-0">
+              <div id="report-pdf-document" className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm space-y-7 print:border-none print:shadow-none print:p-0 print:m-0">
                 {/* Header Dokumen Laporan Lengkap */}
                 <div className="border-b border-slate-200 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -8525,108 +8650,65 @@ export default function App() {
                             🇬🇧 EN
                           </button>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAiReportHighlightMode((prev) => (prev === 'lengkap' ? 'ringkas' : 'lengkap'))
-                          }
-                          className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
-                        >
-                          {aiReportHighlightMode === 'lengkap' ? 'Mode Ringkas' : 'Mode Lengkap'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => copyCodeToClipboard(buildAIReportMarkdownText(), 'Ringkasan AI Laporan')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Salin</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadAIReport('txt')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Unduh .TXT</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadAIReport('md')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
-                        >
-                          <FileDown className="w-3.5 h-3.5" />
-                          <span>Unduh .MD</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadAIReport('html')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Unduh Dokumen (.HTML)</span>
-                        </button>
                       </div>
                     </div>
 
-                    {/* Ringkasan Eksekutif */}
-                    <div className="p-4 rounded-2xl bg-white/10 border border-white/15 text-xs sm:text-sm text-slate-100 leading-relaxed">
-                      {aiReportSummary.executiveSummary}
-                    </div>
-
-                    {aiReportHighlightMode === 'lengkap' && (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                        <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/25 space-y-2">
-                          <div className="font-black text-emerald-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Kekuatan &amp; Pencapaian</span>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-400/25 space-y-2">
+                          <div className="font-black text-indigo-200 uppercase tracking-wider text-[11px]">
+                            Kesimpulan 1 — Proyek &amp; Cabang Program
                           </div>
-                          <ul className="space-y-1.5 text-slate-200 leading-relaxed">
-                            {aiReportSummary.strengths.map((s, idx) => (
-                              <li key={idx} className="flex items-start gap-1.5">
-                                <span className="text-emerald-400 font-bold">•</span>
-                                <span>{s}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
+                          {reportData.projectBreakdown.length > 0 ? (
+                            <div className="space-y-1.5 text-slate-200">
+                              {reportData.projectBreakdown.map((project) => (
+                                <p key={project.projectId} className="leading-relaxed">
+                                  <strong className="text-white">{project.name}</strong>: {project.finished}/{project.count} tugas tuntas
+                                  {project.programs.length > 0 && (
+                                    <span className="block text-[11px] text-slate-300 mt-1">
+                                      {project.programs.map((program) => `${program.name} (${program.finished}/${program.count})`).join(' • ')}
+                                    </span>
+                                  )}
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-slate-300">Belum ada pekerjaan proyek pada periode ini.</p>
+                          )}
+                      </div>
 
-                        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 space-y-2">
-                          <div className="font-black text-amber-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Kendala &amp; Evaluasi Risiko</span>
+                      <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-400/25 space-y-2">
+                          <div className="font-black text-emerald-300 uppercase tracking-wider text-[11px]">
+                            Kesimpulan 2 — Produktivitas &amp; Disiplin
+                          </div>
+                          <div className="space-y-1.5 text-slate-200">
+                            <p>Indeks produktivitas <strong className="text-white">{reportData.performanceScore}%</strong> • tugas tuntas <strong className="text-white">{reportData.finishedTasks}/{reportData.totalTasks}</strong>.</p>
+                            <p>Jam bersih <strong className="text-white">{reportData.totalHours} jam</strong>: reguler {reportData.totalRegularHours} jam + lembur {reportData.totalOvertimeHours} jam.</p>
+                            <p>Target {reportData.targetPeriodHours} jam • hadir {reportData.totalHadir}, izin {reportData.totalIzin}, cuti {reportData.totalCuti}, sakit {reportData.totalSakit} hari.</p>
+                          <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-2">
+                              <div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, Number(reportData.targetPeriodHours) > 0 ? (Number(reportData.totalHours) / Number(reportData.targetPeriodHours)) * 100 : 0)}%` }} />
+                            </div>
+                          </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/25 space-y-2">
+                          <div className="font-black text-amber-300 uppercase tracking-wider text-[11px]">
+                            Kesimpulan 3 — Kendala &amp; Risiko
                           </div>
                           <ul className="space-y-1.5 text-slate-200 leading-relaxed">
                             {aiReportSummary.risksAndFindings.map((r, idx) => (
-                              <li key={idx} className="flex items-start gap-1.5">
-                                <span className="text-amber-400 font-bold">•</span>
-                                <span>{r}</span>
-                              </li>
+                              <li key={idx}>• {r}</li>
                             ))}
                           </ul>
-                        </div>
-
-                        <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/25 space-y-2">
-                          <div className="font-black text-cyan-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                            <Target className="w-3.5 h-3.5" />
-                            <span>Rekomendasi Aksi Prioritas</span>
+                          <div className="pt-1 border-t border-white/10">
+                            <div className="font-bold text-cyan-300 mb-1">Aksi prioritas</div>
+                            <ol className="space-y-1 text-slate-200">
+                              {aiReportSummary.recommendations.map((rec, idx) => (
+                                <li key={idx}>{idx + 1}. {rec}</li>
+                              ))}
+                            </ol>
                           </div>
-                          <ul className="space-y-1.5 text-slate-200 leading-relaxed">
-                            {aiReportSummary.recommendations.map((rec, idx) => (
-                              <li key={idx} className="flex items-start gap-1.5">
-                                <span className="text-cyan-400 font-bold">{idx + 1}.</span>
-                                <span>{rec}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
 
@@ -9157,10 +9239,29 @@ export default function App() {
                       <Briefcase className="w-4 h-4 text-indigo-600" />
                       <span>1. Matriks Beban Kerja &amp; Kontribusi Proyek</span>
                     </h3>
-                    <span className="text-xs font-medium text-slate-500 print:text-[10px]">
-                      Total Beban Kerja: <strong>{reportData.totalTasks} Tugas</strong>
-                    </span>
                   </div>
+
+                  {reportData.projectBreakdown.length > 0 && (
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 mb-3">
+                        Grafik pendukung — Penyelesaian per proyek
+                      </div>
+                      <div className="space-y-2.5">
+                        {reportData.projectBreakdown.map((project) => (
+                          <div key={project.projectId} className="grid grid-cols-[110px_1fr_42px] sm:grid-cols-[180px_1fr_48px] items-center gap-2">
+                            <span className="truncate text-xs font-bold text-slate-700">{project.name}</span>
+                            <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-cyan-500"
+                                style={{ width: `${project.completionPercent}%` }}
+                              />
+                            </div>
+                            <span className="text-right text-xs font-black text-indigo-700">{project.completionPercent}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-xs text-slate-500 print:hidden pb-1">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/70 text-indigo-700 text-[11px] font-medium border border-indigo-100">
