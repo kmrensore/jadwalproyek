@@ -239,6 +239,28 @@ export interface VoiceMemoRecord {
   audioUrl?: string; // Data URL atau Blob URL rekaman audio playback
 }
 
+export interface WorkEvidenceField {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'link';
+  required?: boolean;
+}
+
+export interface WorkEvidenceWorkspaceProfile {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  division: string;
+  roleDescription: string;
+  outputDescription: string;
+  dashboardTitle: string;
+  dashboardSubtitle: string;
+  analysisPrompt: string;
+  accentColor: 'violet' | 'emerald' | 'amber' | 'indigo' | 'rose';
+  fields: WorkEvidenceField[];
+  createdAt: string;
+}
+
 // Sistem Report Hasil Pekerjaan & Penilaian Kinerja AI PRO (Adaptif Per Profesi/Divisi)
 export interface WorkAppraisalRecord {
   id: string;

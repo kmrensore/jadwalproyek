@@ -92,7 +92,7 @@ import {
   MONTHLY_SUBSCRIPTION_PRICE,
 } from './SubscriptionModal';
 import { PROJECT_COLORS, DEFAULT_WORK_POLICY } from './types';
-import type { SubscriptionInfo, TeamConnection } from './types';
+import type { SubscriptionInfo, TeamConnection, WorkEvidenceWorkspaceProfile, WorkEvidenceField } from './types';
 // Definisi mandiri EntryStatus di App.tsx agar bebas error jika types.ts lokal belum di-update
 export type EntryStatus = 'belum_mulai' | 'berjalan' | 'tertunda' | 'selesai';
 
@@ -1476,6 +1476,12 @@ export default function App() {
   const [appraisalNotes, setAppraisalNotes] = useState<string>('Video menggunakan teknik pacing cut cepat, hook 3 detik awal, dan visual color grading kontras.');
   const [evidenceProjectId, setEvidenceProjectId] = useState<string>('');
   const [evidenceUploadFile, setEvidenceUploadFile] = useState<File | null>(null);
+  const [workEvidenceProfile, setWorkEvidenceProfile] = useState<WorkEvidenceWorkspaceProfile | null>(null);
+  const [evidenceSetupDivision, setEvidenceSetupDivision] = useState<string>('');
+  const [evidenceSetupRole, setEvidenceSetupRole] = useState<string>('');
+  const [evidenceSetupOutput, setEvidenceSetupOutput] = useState<string>('');
+  const [evidenceDynamicValues, setEvidenceDynamicValues] = useState<Record<string, string>>({});
+  const [isGeneratingEvidenceLayout, setIsGeneratingEvidenceLayout] = useState<boolean>(false);
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Metrik Spesifik Per Role
@@ -1725,7 +1731,7 @@ export default function App() {
     setAiChatMessages(newHistory);
     if (!customText) setAiChatInput('');
 
-    setTimeout(() => {
+    setTimeout(async () => {
       const lower = textToSend.toLowerCase();
       const myOwnerId = currentUser?.id || '';
       const myProjects = projects.filter(
@@ -2004,6 +2010,7 @@ export default function App() {
                   setSavedAppraisals(remote.workAppraisals);
                   setCurrentAppraisal(remote.workAppraisals[0] || null);
                 }
+                if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
               }
             });
           }
@@ -3528,6 +3535,7 @@ export default function App() {
     if (!currentUser) {
       setSubscription(null);
       setTeamConnections([]);
+      setWorkEvidenceProfile(null);
       return;
     }
     if (db.getSubscription) {
@@ -3537,6 +3545,9 @@ export default function App() {
     if (db.getTeamConnections) {
       const conns = db.getTeamConnections(currentUser.id);
       setTeamConnections(conns);
+    }
+    if ((db as any).getWorkEvidenceProfile) {
+      setWorkEvidenceProfile((db as any).getWorkEvidenceProfile(currentUser.id));
     }
   }, [currentUser]);
 
@@ -3598,6 +3609,7 @@ export default function App() {
           setSavedAppraisals(remote.workAppraisals);
           setCurrentAppraisal(remote.workAppraisals[0] || null);
         }
+        if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
       });
     }
   };
@@ -5038,6 +5050,113 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const generateWorkEvidenceLayout = async () => {
+    if (!currentUser) return;
+    if (!evidenceSetupDivision.trim() || !evidenceSetupRole.trim() || !evidenceSetupOutput.trim()) {
+      showToast('Lengkapi divisi, nama divisi/jabatan, dan output pekerjaan terlebih dahulu');
+      return;
+    }
+
+    setIsGeneratingEvidenceLayout(true);
+    const fallbackFields: WorkEvidenceField[] = /sales|marketing|prospek|closing/i.test(
+      `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
+    )
+      ? [
+          { key: 'prospects', label: 'Jumlah Prospek Aktif', type: 'number', required: true },
+          { key: 'deals', label: 'Closing / Deal Tuntas', type: 'number', required: true },
+          { key: 'revenue', label: 'Nilai Transaksi / Omzet', type: 'text', required: true },
+          { key: 'followUp', label: 'Jadwal Follow-Up', type: 'text', required: false },
+        ]
+      : /video|sosial|social|konten|creator|media/i.test(
+          `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
+        )
+        ? [
+            { key: 'views', label: 'Jumlah Tayangan', type: 'number', required: true },
+            { key: 'engagement', label: 'Engagement / Interaksi', type: 'number', required: false },
+            { key: 'retention', label: 'Retention Penonton (%)', type: 'number', required: false },
+            { key: 'platform', label: 'Platform Publikasi', type: 'text', required: true },
+          ]
+        : /lapangan|proyek|konstruksi|site|engineering/i.test(
+            `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
+          )
+          ? [
+              { key: 'progress', label: 'Progres Fisik (%)', type: 'number', required: true },
+              { key: 'location', label: 'Lokasi / Area Kerja', type: 'text', required: true },
+              { key: 'workers', label: 'Jumlah Pekerja', type: 'number', required: false },
+              { key: 'safety', label: 'Status K3 / Kendala', type: 'text', required: false },
+            ]
+          : [
+              { key: 'target', label: 'Target Pekerjaan', type: 'text', required: true },
+              { key: 'result', label: 'Hasil Capaian', type: 'text', required: true },
+              { key: 'deliverable', label: 'Nama Deliverable', type: 'text', required: true },
+              { key: 'verification', label: 'Status Verifikasi', type: 'text', required: false },
+            ];
+
+    let generated: Partial<WorkEvidenceWorkspaceProfile> = {};
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+
+    if (apiKey) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [{
+                  text: `Anda adalah pengatur dashboard BuktiKerja. Buat konfigurasi JSON untuk divisi berikut:
+Divisi: ${evidenceSetupDivision}
+Jabatan/nama divisi: ${evidenceSetupRole}
+Output pekerjaan: ${evidenceSetupOutput}
+Kembalikan JSON valid tanpa markdown dengan properti:
+dashboardTitle, dashboardSubtitle, analysisPrompt, accentColor (violet|emerald|amber|indigo|rose),
+fields berupa array {key,label,type(required text|number|link),required}.
+Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang relevan.`,
+                }],
+              }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          }
+        );
+        if (!response.ok) throw new Error(`Gemini API ${response.status}`);
+        const payload = await response.json();
+        const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        generated = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
+      } catch (error) {
+        console.warn('Gemini evidence layout fallback:', error);
+      }
+    }
+
+    const normalizedFields = Array.isArray(generated.fields) && generated.fields.length > 0
+      ? generated.fields
+      : fallbackFields;
+
+    const profile: WorkEvidenceWorkspaceProfile = {
+      id: `evidence-profile-${currentUser.id}`,
+      ownerId: currentUser.id,
+      ownerName: currentUser.fullName,
+      division: evidenceSetupDivision.trim(),
+      roleDescription: evidenceSetupRole.trim(),
+      outputDescription: evidenceSetupOutput.trim(),
+      dashboardTitle: generated.dashboardTitle?.trim() || `Dashboard ${evidenceSetupDivision.trim()}`,
+      dashboardSubtitle: generated.dashboardSubtitle?.trim() || `Bukti dan performa ${evidenceSetupOutput.trim()}`,
+      analysisPrompt: generated.analysisPrompt?.trim() ||
+        `Analisis bukti pekerjaan untuk divisi ${evidenceSetupDivision.trim()}, identifikasi capaian, risiko, dan aksi prioritas.`,
+      accentColor: (generated.accentColor && ['violet', 'emerald', 'amber', 'indigo', 'rose'].includes(generated.accentColor))
+        ? generated.accentColor as WorkEvidenceWorkspaceProfile['accentColor']
+        : 'violet',
+      fields: normalizedFields,
+      createdAt: new Date().toISOString(),
+    };
+
+    (db as any).saveWorkEvidenceProfile(profile);
+    setWorkEvidenceProfile(profile);
+    setEvidenceDynamicValues({});
+    setIsGeneratingEvidenceLayout(false);
+    showToast(apiKey ? 'Dashboard Bukti Kerja berhasil dibuat oleh Gemini AI' : 'Dashboard Bukti Kerja berhasil disiapkan');
+  };
+
   const handleRunWorkAppraisal = () => {
     if (!currentUser) return;
 
@@ -5049,7 +5168,7 @@ export default function App() {
     setIsEvaluatingAppraisal(true);
     showToast('🔍 AI PRO sedang menyintesis seluruh data input, bukti gambar & analitik karya...');
 
-    setTimeout(() => {
+    setTimeout(async () => {
       let score = 88;
       let grade: 'A+' | 'A' | 'B+' | 'B' | 'C' = 'A';
       let executiveSummary = '';
@@ -5074,6 +5193,10 @@ export default function App() {
         const evidenceProject = projects.find((project) => project.id === evidenceProjectId);
         if (evidenceProject) metrics['Proyek Terkait'] = evidenceProject.name;
       }
+      workEvidenceProfile?.fields.forEach((field) => {
+        const dynamicValue = evidenceDynamicValues[field.key]?.trim();
+        if (dynamicValue) metrics[field.label] = dynamicValue;
+      });
       if (relatedTask) {
         metrics['Keterkaitan Proyek'] = relatedTask.title;
       }
@@ -5216,6 +5339,62 @@ export default function App() {
 
         tacticalRecommendations.push(`Petakan pencapaian ini ke dalam KPI kuartalan untuk bahan evaluasi promosi atau review karir.`);
         tacticalRecommendations.push(`Diskusikan hasil evaluasi AI ini bersama pimpinan divisi sebagai bukti kontribusi riil.`);
+      }
+
+      const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+      if (geminiApiKey) {
+        try {
+          const geminiPrompt = [
+            workEvidenceProfile?.analysisPrompt || 'Analisis bukti pekerjaan secara objektif.',
+            `Divisi: ${workEvidenceProfile?.division || appraisalDivision}`,
+            `Jabatan: ${workEvidenceProfile?.roleDescription || roleName}`,
+            `Output pekerjaan: ${workEvidenceProfile?.outputDescription || title}`,
+            `Judul bukti: ${title}`,
+            `Tautan: ${appraisalLinkUrl || '-'}`,
+            `Catatan: ${appraisalNotes || '-'}`,
+            `Metrik: ${JSON.stringify({ ...metrics, ...evidenceDynamicValues })}`,
+            'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100), grade (A+|A|B+|B|C), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
+          ].join('\n');
+
+          const geminiResponse = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: geminiPrompt }] }],
+                generationConfig: { responseMimeType: 'application/json' },
+              }),
+            }
+          );
+
+          if (geminiResponse.ok) {
+            const geminiPayload = await geminiResponse.json();
+            const geminiText = geminiPayload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const analysis = JSON.parse(
+              geminiText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
+            );
+            if (Number.isFinite(Number(analysis.score))) score = Math.min(100, Math.max(0, Number(analysis.score)));
+            if (['A+', 'A', 'B+', 'B', 'C'].includes(analysis.grade)) grade = analysis.grade;
+            if (typeof analysis.executiveSummary === 'string') executiveSummary = analysis.executiveSummary;
+            if (typeof analysis.industryBenchmarkReview === 'string') industryBenchmarkReview = analysis.industryBenchmarkReview;
+            if (Array.isArray(analysis.strengths)) {
+              strengths.splice(0, strengths.length, ...analysis.strengths.map((item: unknown) => String(item)));
+            }
+            if (Array.isArray(analysis.improvements)) {
+              improvements.splice(0, improvements.length, ...analysis.improvements.map((item: unknown) => String(item)));
+            }
+            if (Array.isArray(analysis.tacticalRecommendations)) {
+              tacticalRecommendations.splice(
+                0,
+                tacticalRecommendations.length,
+                ...analysis.tacticalRecommendations.map((item: unknown) => String(item))
+              );
+            }
+          }
+        } catch (geminiError) {
+          console.warn('Gemini evidence analysis fallback:', geminiError);
+        }
       }
 
       const newRecord: WorkAppraisalRecord = {
@@ -6423,6 +6602,7 @@ export default function App() {
                   setSavedAppraisals(remote.workAppraisals);
                   setCurrentAppraisal(remote.workAppraisals[0] || null);
                 }
+                if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
               }
             });
           }
@@ -9962,15 +10142,78 @@ export default function App() {
           {/* HALAMAN BARU: BUKTI KERJA ADAPTIF PER DIVISI */}
           {activeMainTab === 'work_evidence' && (
             <div className="space-y-5">
+              {!workEvidenceProfile ? (
+                <div className="mx-auto max-w-3xl rounded-3xl border border-violet-200 bg-white p-5 shadow-xl sm:p-8">
+                  <div className="mb-6 text-center">
+                    <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-violet-600">
+                      <Sparkles className="h-6 w-6" />
+                    </div>
+                    <h2 className="text-xl font-black text-slate-900">Atur Dashboard Bukti Kerja</h2>
+                    <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-slate-500 sm:text-sm">
+                      Isi satu kali agar Gemini AI menyesuaikan layout, metrik, dan analisis dengan divisi Anda.
+                    </p>
+                  </div>
+                  <div className="space-y-4">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Divisi kerja</label>
+                      <select
+                        value={evidenceSetupDivision}
+                        onChange={(event) => setEvidenceSetupDivision(event.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                      >
+                        <option value="">Pilih divisi</option>
+                        <option value="Sosial Media & Konten Kreatif">Sosial Media & Konten Kreatif</option>
+                        <option value="Sales & Business Development">Sales & Business Development</option>
+                        <option value="Lapangan & Operasional">Lapangan & Operasional</option>
+                        <option value="Teknologi & Software">Teknologi & Software</option>
+                        <option value="Administrasi & Operasional Kantor">Administrasi & Operasional Kantor</option>
+                        <option value="Divisi Kustom">Divisi Kustom</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Nama divisi atau jabatan</label>
+                      <input
+                        value={evidenceSetupRole}
+                        onChange={(event) => setEvidenceSetupRole(event.target.value)}
+                        placeholder="Contoh: Tim Social Media, Sales Executive, Site Supervisor"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Keterangan output pekerjaan</label>
+                      <textarea
+                        rows={4}
+                        value={evidenceSetupOutput}
+                        onChange={(event) => setEvidenceSetupOutput(event.target.value)}
+                        placeholder="Contoh: mencatat video yang dipublikasikan, performa views, engagement, retention, serta tautan aktif"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm leading-relaxed text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void generateWorkEvidenceLayout()}
+                      disabled={isGeneratingEvidenceLayout}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-3.5 text-sm font-black text-white shadow-lg shadow-violet-500/20 disabled:opacity-50"
+                    >
+                      {isGeneratingEvidenceLayout ? <BrainCircuit className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
+                      <span>{isGeneratingEvidenceLayout ? 'Gemini sedang menyusun dashboard...' : 'Generate Dashboard Bukti Kerja'}</span>
+                    </button>
+                    <p className="text-center text-[10px] text-slate-400">
+                      Konfigurasi ini disimpan ke akun Anda dan tidak diminta kembali setelah berhasil dibuat.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+              <>
               <div className="relative overflow-hidden rounded-3xl border border-violet-200 bg-gradient-to-r from-slate-950 via-violet-950 to-indigo-950 p-5 sm:p-7 text-white shadow-xl">
                 <div className="relative z-10 max-w-3xl">
                   <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-violet-300/30 bg-violet-400/15 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-200">
                     <Sparkles className="h-3.5 w-3.5" />
                     Bukti output kerja adaptif
                   </div>
-                  <h2 className="text-xl font-black tracking-tight sm:text-2xl">Bukti Kerja</h2>
+                  <h2 className="text-xl font-black tracking-tight sm:text-2xl">{workEvidenceProfile.dashboardTitle}</h2>
                   <p className="mt-1 max-w-2xl text-xs leading-relaxed text-violet-100/80 sm:text-sm">
-                    Simpan hasil pekerjaan, data penjualan, foto lapangan, tautan konten, dan screenshot analitik dalam satu halaman yang menyesuaikan diri dengan divisi kerja Anda.
+                    {workEvidenceProfile.dashboardSubtitle} <span className="text-violet-300">• Divisi: {workEvidenceProfile.division}</span>
                   </p>
                 </div>
                 <Camera className="pointer-events-none absolute -bottom-8 -right-6 h-36 w-36 text-white/10" />
@@ -9978,7 +10221,7 @@ export default function App() {
 
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 <div className="space-y-5 lg:col-span-7">
-                  <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+                  <div className="hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
                     <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
                       <Briefcase className="h-4 w-4 text-violet-600" />
                       <h3 className="text-sm font-extrabold text-slate-900">1. Informasi pencatatan</h3>
@@ -10060,6 +10303,30 @@ export default function App() {
                     </div>
 
                     <div className="space-y-3">
+                      {workEvidenceProfile.fields.length > 0 && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {workEvidenceProfile.fields.map((field) => (
+                            <div key={field.key}>
+                              <label className="mb-1 block text-xs font-bold text-slate-700">
+                                {field.label}{field.required && <span className="text-rose-500"> *</span>}
+                              </label>
+                              <input
+                                type={field.type === 'number' ? 'number' : 'text'}
+                                value={evidenceDynamicValues[field.key] || ''}
+                                onChange={(event) =>
+                                  setEvidenceDynamicValues((values) => ({
+                                    ...values,
+                                    [field.key]: event.target.value,
+                                  }))
+                                }
+                                required={field.required}
+                                placeholder={field.type === 'link' ? 'Masukkan tautan aktif' : `Masukkan ${field.label.toLowerCase()}`}
+                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <label
                         htmlFor="work-evidence-upload"
                         className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/30 p-5 text-center transition-colors hover:border-violet-400 hover:bg-violet-50"
@@ -10184,6 +10451,8 @@ export default function App() {
                   </div>
                 </div>
               </div>
+              </>
+              )}
             </div>
           )}
 

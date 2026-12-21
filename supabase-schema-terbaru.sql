@@ -232,6 +232,35 @@ alter table public.work_appraisals add column if not exists evidence_file_url te
 alter table public.work_appraisals add column if not exists evidence_file_name text;
 create index if not exists idx_work_appraisals_project on public.work_appraisals (project_id);
 
+-- Konfigurasi sekali saja untuk dashboard Bukti Kerja adaptif per divisi
+create table if not exists public.work_evidence_profiles (
+  id text primary key,
+  owner_id text not null unique,
+  owner_name text not null default 'User',
+  division text not null,
+  role_description text not null,
+  output_description text not null,
+  dashboard_title text not null,
+  dashboard_subtitle text not null default '',
+  analysis_prompt text not null default '',
+  accent_color text not null default 'violet',
+  fields jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_work_evidence_profiles_owner
+  on public.work_evidence_profiles (owner_id);
+
+alter table public.work_evidence_profiles enable row level security;
+
+drop policy if exists "Allow access to work evidence profiles" on public.work_evidence_profiles;
+create policy "Allow access to work evidence profiles"
+  on public.work_evidence_profiles
+  for all
+  using (true)
+  with check (true);
+
 -- Bucket penyimpanan foto/screenshot Bukti Kerja
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (

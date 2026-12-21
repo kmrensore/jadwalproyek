@@ -90,6 +90,7 @@ import type {
   SubscriptionInvoice,
   SubscriptionInfo,
   TeamConnection,
+  WorkEvidenceWorkspaceProfile,
 } from './types';
 
 export type {
@@ -98,6 +99,7 @@ export type {
   SubscriptionInvoice,
   SubscriptionInfo,
   TeamConnection,
+  WorkEvidenceWorkspaceProfile,
 };
 
 export interface PausePeriod {
@@ -195,6 +197,7 @@ const STORAGE_KEYS = {
   REMINDERS: 'jadwalpro_reminders_v3',
   VOICE_MEMOS: 'jadwalpro_voice_memos_v3',
   WORK_APPRAISALS: 'jadwalpro_work_appraisals_v3',
+  WORK_EVIDENCE_PROFILE: 'jadwalpro_work_evidence_profile_v1',
   IDEAS: 'jadwalpro_ideas_v3',
   SUBSCRIPTIONS: 'jadwalpro_subscriptions_v3',
   TEAM_CONNECTIONS: 'jadwalpro_team_connections_v3',
@@ -556,6 +559,7 @@ export const db = {
     teamConnections: TeamConnection[];
     voiceMemos: VoiceMemoRecord[];
     workAppraisals: WorkAppraisalRecord[];
+    workEvidenceProfile: WorkEvidenceWorkspaceProfile | null;
   } | null> {
     if (!supabase) return null;
     try {
@@ -594,6 +598,12 @@ export const db = {
         .eq('owner_id', currentUserId)
         .order('created_at', { ascending: false });
 
+      const evidenceProfileQuery = supabase
+        .from('work_evidence_profiles')
+        .select('*')
+        .eq('owner_id', currentUserId)
+        .maybeSingle();
+
       // PENTING: Gunakan select('*') agar aman dari error kolom jika skema Supabase belum di-migrate
       projQuery = supabase.from('projects').select('*').order('created_at', { ascending: true });
       entQuery = supabase.from('schedule_entries').select('*').order('entry_date', { ascending: true });
@@ -605,10 +615,18 @@ export const db = {
         { data: attData, error: attErr },
         { data: voiceData, error: voiceErr },
         { data: appraisalData, error: appraisalErr },
-      ] = await Promise.all([projQuery, entQuery, attQuery, voiceQuery, appraisalQuery]);
+        { data: evidenceProfileRow, error: evidenceProfileErr },
+      ] = await Promise.all([
+        projQuery,
+        entQuery,
+        attQuery,
+        voiceQuery,
+        appraisalQuery,
+        evidenceProfileQuery,
+      ]);
 
-      if (projErr || entErr || attErr || voiceErr || appraisalErr) {
-        console.warn('Supabase fetch notice:', projErr || entErr || attErr || voiceErr || appraisalErr);
+      if (projErr || entErr || attErr || voiceErr || appraisalErr || evidenceProfileErr) {
+        console.warn('Supabase fetch notice:', projErr || entErr || attErr || voiceErr || appraisalErr || evidenceProfileErr);
       }
 
       const remoteProjects = ((projData as any[]) || []).map((row) => ({
@@ -811,6 +829,32 @@ export const db = {
       );
       safeStorage.setItem(STORAGE_KEYS.WORK_APPRAISALS, JSON.stringify(mergedWorkAppraisals));
 
+      const remoteEvidenceProfile: WorkEvidenceWorkspaceProfile | null = evidenceProfileRow
+        ? {
+            id: evidenceProfileRow.id,
+            ownerId: evidenceProfileRow.owner_id || currentUserId,
+            ownerName: evidenceProfileRow.owner_name || 'User',
+            division: evidenceProfileRow.division || 'Umum',
+            roleDescription: evidenceProfileRow.role_description || '',
+            outputDescription: evidenceProfileRow.output_description || '',
+            dashboardTitle: evidenceProfileRow.dashboard_title || 'Dashboard Bukti Kerja',
+            dashboardSubtitle: evidenceProfileRow.dashboard_subtitle || '',
+            analysisPrompt: evidenceProfileRow.analysis_prompt || '',
+            accentColor: evidenceProfileRow.accent_color || 'violet',
+            fields: Array.isArray(evidenceProfileRow.fields) ? evidenceProfileRow.fields : [],
+            createdAt: evidenceProfileRow.created_at || new Date().toISOString(),
+          }
+        : null;
+
+      if (remoteEvidenceProfile) {
+        let profiles: Record<string, WorkEvidenceWorkspaceProfile> = {};
+        try {
+          profiles = JSON.parse(safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE) || '{}');
+        } catch {}
+        if (currentUserId) profiles[currentUserId] = remoteEvidenceProfile;
+        safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles));
+      }
+
       const localConnections = this.getTeamConnections();
       const connectionMap = new Map<string, TeamConnection>();
       localConnections.forEach((connection) => connectionMap.set(connection.id, connection));
@@ -863,6 +907,7 @@ export const db = {
         teamConnections: mergedConnections,
         voiceMemos: mergedVoiceMemos,
         workAppraisals: mergedWorkAppraisals,
+        workEvidenceProfile: remoteEvidenceProfile,
       };
     } catch (err) {
       console.error('Supabase connection error:', err);
@@ -1918,6 +1963,49 @@ export const db = {
     }
 
     return updated;
+  },
+
+  getWorkEvidenceProfile(ownerId: string): WorkEvidenceWorkspaceProfile | null {
+    const raw = safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE);
+    if (!raw) return null;
+    try {
+      const profiles = JSON.parse(raw) as Record<string, WorkEvidenceWorkspaceProfile>;
+      return profiles[ownerId] || null;
+    } catch {
+      return null;
+    }
+  },
+
+  saveWorkEvidenceProfile(profile: WorkEvidenceWorkspaceProfile): WorkEvidenceWorkspaceProfile {
+    let profiles: Record<string, WorkEvidenceWorkspaceProfile> = {};
+    try {
+      profiles = JSON.parse(safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE) || '{}');
+    } catch {}
+    profiles[profile.ownerId] = profile;
+    safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles));
+
+    if (supabase) {
+      supabase
+        .from('work_evidence_profiles')
+        .upsert({
+          id: profile.id,
+          owner_id: profile.ownerId,
+          owner_name: profile.ownerName,
+          division: profile.division,
+          role_description: profile.roleDescription,
+          output_description: profile.outputDescription,
+          dashboard_title: profile.dashboardTitle,
+          dashboard_subtitle: profile.dashboardSubtitle,
+          analysis_prompt: profile.analysisPrompt,
+          accent_color: profile.accentColor,
+          fields: profile.fields,
+          created_at: profile.createdAt,
+        }, { onConflict: 'owner_id' })
+        .then(({ error }) => {
+          if (error) console.warn('Supabase work evidence profile sync notice:', error.message);
+        });
+    }
+    return profile;
   },
 
   deleteWorkAppraisal(id: string): WorkAppraisalRecord[] {
