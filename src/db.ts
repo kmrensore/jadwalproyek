@@ -548,8 +548,7 @@ export const db = {
 
   // --- 2. INISIALISASI & SINKRONISASI DATA ---
   init(): { projects: Project[]; entries: ScheduleEntry[]; attendance: AttendanceRecord[] } {
-    // PENTING: Proyek bersifat kolaboratif untuk seluruh tim / workspace!
-    // JANGAN PERNAH memfilter proyek berdasarkan ownerId di init() agar semua proyek selalu tampil utuh.
+    // Hanya memuat data milik sesi atau akun yang terhubung.
     return {
       projects: this.getProjects(),
       entries: this.getEntries(),
@@ -570,6 +569,18 @@ export const db = {
     try {
       const session = this.getSavedSession();
       const currentUserId = userId || session?.id;
+
+      const { data: connectionRowsForScope } = await supabase
+        .from('team_connections')
+        .select('owner_id_a, owner_id_b, status')
+        .or(`owner_id_a.eq.${currentUserId},owner_id_b.eq.${currentUserId}`);
+
+      const allowedOwnerIds = new Set<string>([currentUserId || '']);
+      ((connectionRowsForScope as any[]) || []).forEach((row) => {
+        if (row.status !== 'connected') return;
+        allowedOwnerIds.add(row.owner_id_a);
+        allowedOwnerIds.add(row.owner_id_b);
+      });
 
       let projQuery = supabase
         .from('projects')
@@ -594,13 +605,13 @@ export const db = {
       const voiceQuery = supabase
         .from('voice_memos')
         .select('*')
-        .eq('owner_id', currentUserId)
+        .in('owner_id', Array.from(allowedOwnerIds))
         .order('created_at', { ascending: false });
 
       const appraisalQuery = supabase
         .from('work_appraisals')
         .select('*')
-        .eq('owner_id', currentUserId)
+        .in('owner_id', Array.from(allowedOwnerIds))
         .order('created_at', { ascending: false });
 
       const evidenceProfileQuery = supabase
@@ -634,7 +645,8 @@ export const db = {
         console.warn('Supabase fetch notice:', projErr || entErr || attErr || voiceErr || appraisalErr || evidenceProfileErr);
       }
 
-      const remoteProjects = ((projData as any[]) || []).map((row) => ({
+      const remoteProjects = ((projData as any[]) || [])
+        .map((row) => ({
         id: row.id,
         name: row.name,
         color: row.color,
@@ -642,10 +654,13 @@ export const db = {
         ownerName: row.owner_name || row.ownerName || 'User',
         programs: Array.isArray(row.programs) ? row.programs : [],
         createdAt: row.created_at || row.createdAt || new Date().toISOString(),
-      })) as Project[];
+        }))
+        .filter((project) => allowedOwnerIds.has(project.ownerId)) as Project[];
 
       // SAFE MERGE PROYEK:
-      const localProjects = this.getProjects();
+      const localProjects = this.getProjects().filter((project) =>
+        allowedOwnerIds.has(project.ownerId || '')
+      );
       const projectMap = new Map<string, Project>();
       localProjects.forEach((p) => projectMap.set(p.id, p));
       remoteProjects.forEach((p) => projectMap.set(p.id, p));
@@ -681,10 +696,12 @@ export const db = {
         createdAt: row.created_at || row.createdAt || new Date().toISOString(),
         updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
         };
-      }) as ScheduleEntry[];
+      }).filter((entry) => allowedOwnerIds.has(entry.ownerId || '')) as ScheduleEntry[];
 
       // SMART TIMESTAMP MERGE (MENCEGAH STATUS 'tertunda' TERTEMPEL/KEMBALI KE STATUS LAMA):
-      const localEntries = this.getEntries();
+      const localEntries = this.getEntries().filter((entry) =>
+        allowedOwnerIds.has(entry.ownerId || '')
+      );
       const entryMap = new Map<string, ScheduleEntry>();
 
       // Masukkan remote terlebih dahulu
@@ -760,9 +777,13 @@ export const db = {
         notes: row.notes || '',
         createdAt: row.created_at || row.createdAt || new Date().toISOString(),
         updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
-      })) as AttendanceRecord[];
+      })).filter((attendance) =>
+        allowedOwnerIds.has(attendance.ownerId || '')
+      ) as AttendanceRecord[];
 
-      const localAttendance = this.getAttendance();
+      const localAttendance = this.getAttendance().filter((attendance) =>
+        allowedOwnerIds.has(attendance.ownerId || '')
+      );
       const attendanceMap = new Map<string, AttendanceRecord>();
       localAttendance.forEach((a) => attendanceMap.set(a.id, a));
       remoteAttendance.forEach((a) => attendanceMap.set(a.id, a));
@@ -786,7 +807,9 @@ export const db = {
       })) as VoiceMemoRecord[];
 
       const voiceMemoMap = new Map<string, VoiceMemoRecord>();
-      this.getVoiceMemos().forEach((memo) => voiceMemoMap.set(memo.id, memo));
+      this.getVoiceMemos()
+        .filter((memo) => allowedOwnerIds.has(memo.ownerId || ''))
+        .forEach((memo) => voiceMemoMap.set(memo.id, memo));
       remoteVoiceMemos.forEach((memo) => {
         const local = voiceMemoMap.get(memo.id);
         voiceMemoMap.set(memo.id, local?.createdAt && local.createdAt > memo.createdAt ? local : memo);
@@ -823,8 +846,32 @@ export const db = {
         createdAt: row.created_at || new Date().toISOString(),
       })) as WorkAppraisalRecord[];
 
+      for (const record of remoteWorkAppraisals) {
+        const evidenceUrl = record.evidenceFileUrl || record.screenshotUrl;
+        if (!evidenceUrl) continue;
+        const publicMarker = '/storage/v1/object/public/work-evidence/';
+        const signedMarker = '/storage/v1/object/sign/work-evidence/';
+        let storagePath = '';
+        if (evidenceUrl.includes(publicMarker)) {
+          storagePath = evidenceUrl.split(publicMarker)[1];
+        } else if (evidenceUrl.includes(signedMarker)) {
+          const signedPath = evidenceUrl.split(signedMarker)[1];
+          storagePath = signedPath ? signedPath.split('?')[0] : '';
+        }
+        if (!storagePath) continue;
+        const { data: signedData } = await supabase.storage
+          .from('work-evidence')
+          .createSignedUrl(decodeURIComponent(storagePath), 60 * 60 * 24 * 7);
+        if (signedData?.signedUrl) {
+          record.evidenceFileUrl = signedData.signedUrl;
+          record.screenshotUrl = signedData.signedUrl;
+        }
+      }
+
       const appraisalMap = new Map<string, WorkAppraisalRecord>();
-      this.getWorkAppraisals().forEach((record) => appraisalMap.set(record.id, record));
+      this.getWorkAppraisals()
+        .filter((record) => allowedOwnerIds.has(record.ownerId || ''))
+        .forEach((record) => appraisalMap.set(record.id, record));
       remoteWorkAppraisals.forEach((record) => {
         const local = appraisalMap.get(record.id);
         appraisalMap.set(record.id, local?.createdAt && local.createdAt > record.createdAt ? local : record);
@@ -949,10 +996,20 @@ export const db = {
       }
     }
 
-    return list.map((p) => ({
-      ...p,
-      programs: Array.isArray(p.programs) ? p.programs : [],
-    }));
+    const session = this.getSavedSession();
+    if (!session) return [];
+    const connections = this.getTeamConnections(session.id);
+    const allowedOwnerIds = new Set<string>([session.id]);
+    connections.forEach((connection) => {
+      allowedOwnerIds.add(connection.ownerIdA);
+      allowedOwnerIds.add(connection.ownerIdB);
+    });
+    return list
+      .filter((project) => allowedOwnerIds.has(project.ownerId || ''))
+      .map((project) => ({
+        ...project,
+        programs: Array.isArray(project.programs) ? project.programs : [],
+      }));
   },
 
   saveProjects(projects: Project[]): void {
@@ -1143,7 +1200,15 @@ export const db = {
       }
     }
 
-    return list;
+    const session = this.getSavedSession();
+    if (!session) return [];
+    const connections = this.getTeamConnections(session.id);
+    const allowedOwnerIds = new Set<string>([session.id]);
+    connections.forEach((connection) => {
+      allowedOwnerIds.add(connection.ownerIdA);
+      allowedOwnerIds.add(connection.ownerIdB);
+    });
+    return list.filter((entry) => allowedOwnerIds.has(entry.ownerId || ''));
   },
 
   saveEntries(entries: ScheduleEntry[]): void {
@@ -1314,7 +1379,19 @@ export const db = {
     const raw = safeStorage.getItem(STORAGE_KEYS.ATTENDANCE);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      const session = this.getSavedSession();
+      if (!session) return [];
+      const connections = this.getTeamConnections(session.id);
+      const allowedOwnerIds = new Set<string>([session.id]);
+      connections.forEach((connection) => {
+        allowedOwnerIds.add(connection.ownerIdA);
+        allowedOwnerIds.add(connection.ownerIdB);
+      });
+      return list.filter((attendance) =>
+        allowedOwnerIds.has(attendance.ownerId || '')
+      );
     } catch {
       return [];
     }
@@ -1654,7 +1731,15 @@ export const db = {
     if (!raw) return [];
     try {
       const list = JSON.parse(raw);
-      return Array.isArray(list) ? list : [];
+      if (!Array.isArray(list)) return [];
+      const session = this.getSavedSession();
+      if (!session) return [];
+      return list.filter(
+        (reminder) =>
+          !reminder.ownerId ||
+          reminder.ownerId === session.id ||
+          reminder.ownerId === 'owner-demo-1'
+      );
     } catch {
       return [];
     }
@@ -1820,7 +1905,17 @@ export const db = {
     const raw = safeStorage.getItem(STORAGE_KEYS.VOICE_MEMOS);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      const session = this.getSavedSession();
+      if (!session) return [];
+      const connections = this.getTeamConnections(session.id);
+      const allowedOwnerIds = new Set<string>([session.id]);
+      connections.forEach((connection) => {
+        allowedOwnerIds.add(connection.ownerIdA);
+        allowedOwnerIds.add(connection.ownerIdB);
+      });
+      return list.filter((memo) => allowedOwnerIds.has(memo.ownerId || ''));
     } catch {
       return [];
     }
@@ -1891,7 +1986,17 @@ export const db = {
     const raw = safeStorage.getItem(STORAGE_KEYS.WORK_APPRAISALS);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      const session = this.getSavedSession();
+      if (!session) return [];
+      const connections = this.getTeamConnections(session.id);
+      const allowedOwnerIds = new Set<string>([session.id]);
+      connections.forEach((connection) => {
+        allowedOwnerIds.add(connection.ownerIdA);
+        allowedOwnerIds.add(connection.ownerIdB);
+      });
+      return list.filter((record) => allowedOwnerIds.has(record.ownerId || ''));
     } catch {
       return [];
     }
@@ -1925,8 +2030,11 @@ export const db = {
 
     if (error) return { url: null, path: null, error: error.message };
 
-    const { data } = supabase.storage.from('work-evidence').getPublicUrl(path);
-    return { url: data.publicUrl, path };
+    const { data: signedData, error: signedError } = await supabase.storage
+      .from('work-evidence')
+      .createSignedUrl(path, 60 * 60 * 24 * 7);
+    if (signedError) return { url: null, path: null, error: signedError.message };
+    return { url: signedData?.signedUrl || null, path };
   },
 
   addWorkAppraisal(record: WorkAppraisalRecord): WorkAppraisalRecord[] {
@@ -2021,12 +2129,19 @@ export const db = {
 
     if (supabase) {
       const evidenceUrl = removed?.evidenceFileUrl || removed?.screenshotUrl;
-      if (evidenceUrl && evidenceUrl.includes('/storage/v1/object/public/work-evidence/')) {
-        const storagePath = evidenceUrl.split('/storage/v1/object/public/work-evidence/')[1];
-        if (storagePath) {
+      if (evidenceUrl) {
+        const marker = evidenceUrl.includes('/storage/v1/object/sign/work-evidence/')
+          ? '/storage/v1/object/sign/work-evidence/'
+          : evidenceUrl.includes('/storage/v1/object/public/work-evidence/')
+            ? '/storage/v1/object/public/work-evidence/'
+            : null;
+        if (marker) {
+          const storagePath = evidenceUrl.split(marker)[1]?.split('?')[0];
+          if (storagePath) {
           supabase.storage.from('work-evidence').remove([decodeURIComponent(storagePath)]).then(({ error }) => {
             if (error) console.warn('Supabase work evidence delete notice:', error.message);
           });
+          }
         }
       }
       supabase
@@ -2324,11 +2439,18 @@ export const db = {
         list = [];
       }
     }
-    if (!ownerId) return list;
+    const session = this.getSavedSession();
+    const scopedOwnerId = ownerId || session?.id;
+    if (!scopedOwnerId) return [];
+    list = list.filter(
+      (connection) =>
+        connection.status === 'connected' &&
+        (connection.ownerIdA === scopedOwnerId || connection.ownerIdB === scopedOwnerId)
+    );
     return list
-      .filter((c) => c.ownerIdA === ownerId || c.ownerIdB === ownerId)
+      .filter((c) => c.ownerIdA === scopedOwnerId || c.ownerIdB === scopedOwnerId)
       .map((connection) => {
-        if (connection.ownerIdA === ownerId) return connection;
+        if (connection.ownerIdA === scopedOwnerId) return connection;
         return {
           ...connection,
           ownerIdA: connection.ownerIdB,

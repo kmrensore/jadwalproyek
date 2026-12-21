@@ -255,46 +255,69 @@ create index if not exists idx_work_evidence_profiles_owner
 alter table public.work_evidence_profiles enable row level security;
 
 drop policy if exists "Allow access to work evidence profiles" on public.work_evidence_profiles;
-create policy "Allow access to work evidence profiles"
-  on public.work_evidence_profiles
-  for all
-  using (true)
-  with check (true);
+drop policy if exists "Evidence profiles own or connected read" on public.work_evidence_profiles;
+create policy "Evidence profiles own or connected read"
+  on public.work_evidence_profiles for select
+  using (owner_id = auth.uid()::text);
+drop policy if exists "Evidence profiles owner write" on public.work_evidence_profiles;
+create policy "Evidence profiles owner write"
+  on public.work_evidence_profiles for all
+  using (owner_id = auth.uid()::text)
+  with check (owner_id = auth.uid()::text);
 
 -- Bucket penyimpanan foto/screenshot Bukti Kerja
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'work-evidence',
   'work-evidence',
-  true,
+  false,
   10485760,
   array['image/jpeg', 'image/png', 'image/webp']
 )
 on conflict (id) do update set
-  public = excluded.public,
+  public = false,
   file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "Allow public read work evidence" on storage.objects;
-create policy "Allow public read work evidence"
-on storage.objects for select
-using (bucket_id = 'work-evidence');
+drop policy if exists "Work evidence own or connected read" on storage.objects;
+create policy "Work evidence own or connected read"
+  on storage.objects for select
+  using (
+    bucket_id = 'work-evidence'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
 drop policy if exists "Allow public upload work evidence" on storage.objects;
-create policy "Allow public upload work evidence"
-on storage.objects for insert
-with check (bucket_id = 'work-evidence');
+drop policy if exists "Work evidence owner upload" on storage.objects;
+create policy "Work evidence owner upload"
+  on storage.objects for insert
+  with check (
+    bucket_id = 'work-evidence'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
 drop policy if exists "Allow public update work evidence" on storage.objects;
-create policy "Allow public update work evidence"
-on storage.objects for update
-using (bucket_id = 'work-evidence')
-with check (bucket_id = 'work-evidence');
+drop policy if exists "Work evidence owner update" on storage.objects;
+create policy "Work evidence owner update"
+  on storage.objects for update
+  using (
+    bucket_id = 'work-evidence'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  )
+  with check (
+    bucket_id = 'work-evidence'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
 drop policy if exists "Allow public delete work evidence" on storage.objects;
-create policy "Allow public delete work evidence"
-on storage.objects for delete
-using (bucket_id = 'work-evidence');
+drop policy if exists "Work evidence owner delete" on storage.objects;
+create policy "Work evidence owner delete"
+  on storage.objects for delete
+  using (
+    bucket_id = 'work-evidence'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
 -- ============================================================================
 -- SISTEM LANGGANAN 7 HARI / INVITE CODE 28 HARI / PROFESIONAL QRIS 30 HARI
@@ -867,6 +890,77 @@ create index if not exists idx_work_appraisals_role on public.work_appraisals (j
 -- ----------------------------------------------------------------------------
 -- 10. ROW LEVEL SECURITY (RLS) - Izinkan Akses Data
 -- ----------------------------------------------------------------------------
+create table if not exists public.team_connections (
+  id text primary key,
+  owner_id_a text not null,
+  owner_name_a text not null default 'Akun A',
+  owner_email_a text not null default '',
+  owner_id_b text not null,
+  owner_name_b text not null default 'Akun B',
+  owner_email_b text not null default '',
+  role_b text,
+  status text not null default 'connected',
+  auto_sync boolean not null default true,
+  connected_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  constraint uq_team_connection_pair unique (owner_id_a, owner_id_b)
+);
+
+alter table public.team_connections enable row level security;
+
+create or replace function public.is_team_connected(owner_a text, owner_b text)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1
+    from public.team_connections
+    where status = 'connected'
+      and (
+        (owner_id_a = owner_a and owner_id_b = owner_b)
+        or
+        (owner_id_a = owner_b and owner_id_b = owner_a)
+      )
+  );
+$$;
+
+drop policy if exists "Team connections participant read" on public.team_connections;
+create policy "Team connections participant read"
+  on public.team_connections for select
+  using (owner_id_a = auth.uid()::text or owner_id_b = auth.uid()::text);
+drop policy if exists "Team connections owner insert" on public.team_connections;
+create policy "Team connections owner insert"
+  on public.team_connections for insert
+  with check (owner_id_a = auth.uid()::text);
+drop policy if exists "Team connections owner update" on public.team_connections;
+create policy "Team connections owner update"
+  on public.team_connections for update
+  using (owner_id_a = auth.uid()::text)
+  with check (owner_id_a = auth.uid()::text);
+drop policy if exists "Team connections owner delete" on public.team_connections;
+create policy "Team connections owner delete"
+  on public.team_connections for delete
+  using (owner_id_a = auth.uid()::text);
+
+drop policy if exists "Evidence profiles own or connected read" on public.work_evidence_profiles;
+create policy "Evidence profiles own or connected read"
+  on public.work_evidence_profiles for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+
+drop policy if exists "Work evidence own or connected read" on storage.objects;
+create policy "Work evidence own or connected read"
+  on storage.objects for select
+  using (
+    bucket_id = 'work-evidence'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or public.is_team_connected(auth.uid()::text, (storage.foldername(name))[1])
+    )
+  );
+
 alter table public.profiles enable row level security;
 alter table public.projects enable row level security;
 alter table public.schedule_entries enable row level security;
@@ -876,27 +970,83 @@ alter table public.ai_performance enable row level security;
 alter table public.voice_memos enable row level security;
 alter table public.work_appraisals enable row level security;
 
--- Kebijakan RLS Terbuka (Mengizinkan sinkronisasi multi-device akun)
 drop policy if exists "Allow all profiles access" on public.profiles;
-create policy "Allow all profiles access" on public.profiles for all using (true) with check (true);
+drop policy if exists "Profiles own or connected read" on public.profiles;
+create policy "Profiles own or connected read"
+  on public.profiles for select
+  using (
+    owner_id = auth.uid()::text
+    or public.is_team_connected(auth.uid()::text, owner_id)
+  );
 
 drop policy if exists "Allow access to projects" on public.projects;
-create policy "Allow access to projects" on public.projects for all using (true) with check (true);
+drop policy if exists "Projects own or connected read" on public.projects;
+create policy "Projects own or connected read"
+  on public.projects for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Projects owner insert" on public.projects;
+create policy "Projects owner insert" on public.projects for insert with check (owner_id = auth.uid()::text);
+drop policy if exists "Projects owner update" on public.projects;
+create policy "Projects owner update" on public.projects for update using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
+drop policy if exists "Projects owner delete" on public.projects;
+create policy "Projects owner delete" on public.projects for delete using (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to schedule_entries" on public.schedule_entries;
-create policy "Allow access to schedule_entries" on public.schedule_entries for all using (true) with check (true);
+drop policy if exists "Entries own or connected read" on public.schedule_entries;
+create policy "Entries own or connected read"
+  on public.schedule_entries for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Entries owner insert" on public.schedule_entries;
+create policy "Entries owner insert" on public.schedule_entries for insert with check (owner_id = auth.uid()::text);
+drop policy if exists "Entries owner update" on public.schedule_entries;
+create policy "Entries owner update" on public.schedule_entries for update using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
+drop policy if exists "Entries owner delete" on public.schedule_entries;
+create policy "Entries owner delete" on public.schedule_entries for delete using (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to attendance" on public.attendance;
-create policy "Allow access to attendance" on public.attendance for all using (true) with check (true);
+drop policy if exists "Attendance own or connected read" on public.attendance;
+create policy "Attendance own or connected read"
+  on public.attendance for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Attendance owner insert" on public.attendance;
+create policy "Attendance owner insert" on public.attendance for insert with check (owner_id = auth.uid()::text);
+drop policy if exists "Attendance owner update" on public.attendance;
+create policy "Attendance owner update" on public.attendance for update using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
+drop policy if exists "Attendance owner delete" on public.attendance;
+create policy "Attendance owner delete" on public.attendance for delete using (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to reminders" on public.reminders;
-create policy "Allow access to reminders" on public.reminders for all using (true) with check (true);
+drop policy if exists "Reminders own or connected read" on public.reminders;
+create policy "Reminders own or connected read"
+  on public.reminders for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Reminders owner insert" on public.reminders;
+create policy "Reminders owner insert" on public.reminders for insert with check (owner_id = auth.uid()::text);
+drop policy if exists "Reminders owner update" on public.reminders;
+create policy "Reminders owner update" on public.reminders for update using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
+drop policy if exists "Reminders owner delete" on public.reminders;
+create policy "Reminders owner delete" on public.reminders for delete using (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to ai_performance" on public.ai_performance;
-create policy "Allow access to ai_performance" on public.ai_performance for all using (true) with check (true);
+drop policy if exists "AI own or connected read" on public.ai_performance;
+create policy "AI own or connected read"
+  on public.ai_performance for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "AI owner write" on public.ai_performance;
+create policy "AI owner write" on public.ai_performance for all using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to voice_memos" on public.voice_memos;
-create policy "Allow access to voice_memos" on public.voice_memos for all using (true) with check (true);
+drop policy if exists "Voice own or connected read" on public.voice_memos;
+create policy "Voice own or connected read"
+  on public.voice_memos for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Voice owner write" on public.voice_memos;
+create policy "Voice owner write" on public.voice_memos for all using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
 
 drop policy if exists "Allow access to work_appraisals" on public.work_appraisals;
-create policy "Allow access to work_appraisals" on public.work_appraisals for all using (true) with check (true);
+drop policy if exists "Appraisals own or connected read" on public.work_appraisals;
+create policy "Appraisals own or connected read"
+  on public.work_appraisals for select
+  using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
+drop policy if exists "Appraisals owner write" on public.work_appraisals;
+create policy "Appraisals owner write" on public.work_appraisals for all using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
