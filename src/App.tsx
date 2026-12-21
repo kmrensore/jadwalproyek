@@ -1700,6 +1700,7 @@ export default function App() {
 
   // State UI Umum
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [isMobileMoreMenuOpen, setIsMobileMoreMenuOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // Handler Pengiriman Chatbot AI Gemini Terfilter ID Owner
@@ -6206,13 +6207,24 @@ export default function App() {
     showToast('Menyiapkan laporan PDF...');
 
     try {
-      const canvas = await html2canvas(reportElement, {
-        scale: 1.8,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        windowWidth: reportElement.scrollWidth,
-      });
+      const exportRoot = reportElement.cloneNode(true) as HTMLDivElement;
+      exportRoot.removeAttribute('id');
+      exportRoot.style.position = 'fixed';
+      exportRoot.style.left = '-10000px';
+      exportRoot.style.top = '0';
+      exportRoot.style.width = '794px';
+      exportRoot.style.maxWidth = '794px';
+      exportRoot.style.height = 'auto';
+      exportRoot.style.overflow = 'visible';
+      exportRoot.style.border = '0';
+      exportRoot.style.borderRadius = '0';
+      exportRoot.style.padding = '32px';
+      exportRoot.style.background = '#ffffff';
+      exportRoot.classList.add('pdf-export-root');
+      exportRoot.querySelectorAll('.print\\:hidden').forEach((element) => element.remove());
+      document.body.appendChild(exportRoot);
+
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
       const pdf = new jsPDF({
         orientation: 'portrait',
@@ -6221,51 +6233,102 @@ export default function App() {
         compress: true,
       });
 
+      const margin = 10;
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
-      const imageWidth = pageWidth;
-      const imagePageHeight = (canvas.height * pageWidth) / canvas.width;
-      const slicesPerPage = Math.ceil(pageHeight / (imagePageHeight / canvas.height));
-      let position = 0;
+      const contentWidth = pageWidth - margin * 2;
+      const contentHeight = pageHeight - margin * 2;
       let pageIndex = 0;
 
-      while (position < canvas.height) {
-        const sliceHeight = Math.min(slicesPerPage, canvas.height - position);
-        const sliceCanvas = document.createElement('canvas');
-        sliceCanvas.width = canvas.width;
-        sliceCanvas.height = sliceHeight;
-
-        const context = sliceCanvas.getContext('2d');
-        if (!context) break;
-
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-        context.drawImage(
-          canvas,
-          0,
-          position,
-          canvas.width,
-          sliceHeight,
-          0,
-          0,
-          canvas.width,
-          sliceHeight
-        );
-
-        const renderedHeight = (sliceHeight * pageWidth) / canvas.width;
+      const addPage = (canvas: HTMLCanvasElement, continuation = false) => {
         if (pageIndex > 0) pdf.addPage();
+
+        const renderedHeight = (canvas.height * contentWidth) / canvas.width;
+        const finalHeight = Math.min(renderedHeight, contentHeight);
+        const finalWidth = (canvas.width * finalHeight) / canvas.height;
+        const offsetX = margin + (contentWidth - finalWidth) / 2;
+
         pdf.addImage(
-          sliceCanvas.toDataURL('image/jpeg', 0.92),
+          canvas.toDataURL('image/jpeg', 0.96),
           'JPEG',
-          0,
-          0,
-          imageWidth,
-          renderedHeight
+          offsetX,
+          margin,
+          finalWidth,
+          finalHeight,
+          undefined,
+          'FAST'
         );
 
-        position += sliceHeight;
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(8);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(
+          `JadwalPro • Laporan Kinerja${continuation ? ' (lanjutan)' : ''}`,
+          margin,
+          pageHeight - 5
+        );
+        pdf.text(`${pageIndex + 1}`, pageWidth - margin, pageHeight - 5, { align: 'right' });
         pageIndex += 1;
+      };
+
+      const sections = Array.from(exportRoot.children).filter(
+        (element): element is HTMLElement => element instanceof HTMLElement
+      );
+
+      for (const section of sections) {
+        section.style.margin = '0';
+        section.style.breakInside = 'avoid';
+        section.style.pageBreakInside = 'avoid';
+
+        const sectionCanvas = await html2canvas(section, {
+          scale: 1.7,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          width: section.scrollWidth,
+          height: section.scrollHeight,
+          windowWidth: 794,
+        });
+
+        const sectionHeightMm = (sectionCanvas.height * contentWidth) / sectionCanvas.width;
+        if (sectionHeightMm <= contentHeight) {
+          addPage(sectionCanvas);
+          continue;
+        }
+
+        const pixelSliceHeight = Math.floor(
+          (contentHeight * sectionCanvas.width) / contentWidth
+        );
+        let sourceY = 0;
+
+        while (sourceY < sectionCanvas.height) {
+          const sliceHeight = Math.min(pixelSliceHeight, sectionCanvas.height - sourceY);
+          const sliceCanvas = document.createElement('canvas');
+          sliceCanvas.width = sectionCanvas.width;
+          sliceCanvas.height = sliceHeight;
+          const context = sliceCanvas.getContext('2d');
+          if (!context) break;
+
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          context.drawImage(
+            sectionCanvas,
+            0,
+            sourceY,
+            sectionCanvas.width,
+            sliceHeight,
+            0,
+            0,
+            sectionCanvas.width,
+            sliceHeight
+          );
+
+          addPage(sliceCanvas, sourceY > 0);
+          sourceY += sliceHeight;
+        }
       }
+
+      exportRoot.remove();
 
       const safeOwner = (reportData.owner.fullName || 'user')
         .toLowerCase()
@@ -6274,6 +6337,7 @@ export default function App() {
       pdf.save(`Laporan-Kinerja-${safeOwner}-${reportData.startDate}-sd-${reportData.endDate}.pdf`);
       showToast('Laporan PDF berhasil diunduh');
     } catch (error) {
+      document.querySelectorAll('.pdf-export-root').forEach((element) => element.remove());
       console.error(error);
       showToast('Gagal membuat laporan PDF');
     }
@@ -6315,7 +6379,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`toast-enter fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:w-[min(420px,calc(100vw-40px))] z-[80] print:hidden overflow-hidden rounded-2xl border px-4 py-3.5 shadow-2xl backdrop-blur-xl ${
+          className={`toast-enter fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] left-4 right-4 sm:left-auto sm:right-5 sm:w-[min(420px,calc(100vw-40px))] lg:bottom-5 z-[80] print:hidden overflow-hidden rounded-2xl border px-4 py-3.5 shadow-2xl backdrop-blur-xl ${
             toastMessage.type === 'success'
               ? 'border-emerald-200/90 bg-white/95 text-slate-800'
               : toastMessage.type === 'error'
@@ -6460,7 +6524,7 @@ export default function App() {
         </div>
 
         {/* BARIS 2: NAVIGASI TAB UTAMA (RAPI & PROPORSIONAL DI MOBILE 4x2, TABLET 4x2 / 8-KOLOM, DAN DESKTOP 8-KOLOM) */}
-        <div className="w-full px-2.5 sm:px-5 lg:px-7 py-1.5 bg-slate-50/90 border-t border-slate-200/80">
+        <div className="hidden lg:block w-full px-5 lg:px-7 py-1.5 bg-slate-50/90 border-t border-slate-200/80">
           <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-1 sm:gap-1.5">
             <button
               type="button"
@@ -6587,6 +6651,20 @@ export default function App() {
             isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
+          <div className="lg:hidden px-3 pt-3 pb-2 flex items-center justify-between">
+            <div>
+              <div className="text-sm font-black text-slate-900">Menu Workspace</div>
+              <div className="text-[10px] text-slate-500">Absensi, proyek, dan akses cepat</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100"
+              aria-label="Tutup menu workspace"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           {/* WIDGET ABSENSI HARI INI: CLOCK IN & CLOCK OUT BESERTA FUNGSINYA (NAVIGASI KIRI) */}
           <div className="p-3 border-b border-slate-100">
             <div className="p-3.5 rounded-2xl bg-gradient-to-b from-blue-50/80 to-indigo-50/60 border border-indigo-200/80 shadow-xs space-y-2.5">
@@ -6986,7 +7064,7 @@ export default function App() {
         </aside>
 
         {/* AREA KONTEN UTAMA (MAKSIMAL SAMPAI SUDUT KANAN) */}
-        <main className="flex-1 h-full overflow-y-auto min-w-0 p-3 sm:p-5 lg:p-6 space-y-5">
+        <main className="flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+82px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+82px)] lg:p-6 lg:pb-6 space-y-5">
           {/* TAB 1: KALENDER JADWAL PROYEK */}
           {activeMainTab === 'calendar' && (
             <>
@@ -15034,7 +15112,99 @@ export default function App() {
       )}
 
       {/* FLOATING ACTION BUTTON (FAB): RECORD VOICE TO TEXT PRO */}
-      <div className="fixed bottom-6 right-6 z-40 print:hidden">
+      {isMobileMoreMenuOpen && (
+        <div className="fixed inset-0 z-[74] lg:hidden print:hidden">
+          <button
+            type="button"
+            aria-label="Tutup menu lainnya"
+            onClick={() => setIsMobileMoreMenuOpen(false)}
+            className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]"
+          />
+          <div className="absolute left-3 right-3 bottom-[calc(env(safe-area-inset-bottom,0px)+86px)] rounded-3xl border border-slate-200 bg-white p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <div>
+                <div className="text-sm font-black text-slate-900">Fitur Lainnya</div>
+                <div className="text-[11px] text-slate-500">Akses cepat seluruh fitur aplikasi</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileMoreMenuOpen(false)}
+                className="grid h-8 w-8 place-items-center rounded-xl text-slate-400 hover:bg-slate-100"
+                aria-label="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { tab: 'ai_performance' as const, label: 'Performa AI', icon: BrainCircuit, color: 'text-indigo-600 bg-indigo-50 border-indigo-100' },
+                { tab: 'ideas' as const, label: 'Bank Ide', icon: Lightbulb, color: 'text-amber-700 bg-amber-50 border-amber-100' },
+                { tab: 'team_connect' as const, label: 'Team Connect', icon: Users, color: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
+                { tab: 'voice_ai' as const, label: 'Record Voice', icon: Mic, color: 'text-violet-700 bg-violet-50 border-violet-100' },
+              ].map((item) => (
+                <button
+                  key={item.tab}
+                  type="button"
+                  onClick={() => {
+                    setActiveMainTab(item.tab);
+                    setIsMobileMoreMenuOpen(false);
+                  }}
+                  className={`flex min-h-16 items-center gap-2.5 rounded-2xl border px-3 text-left text-xs font-bold ${item.color}`}
+                >
+                  <item.icon className="h-5 w-5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <nav
+        aria-label="Navigasi utama"
+        className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl"
+      >
+        <div className="grid grid-cols-5">
+          {[
+            { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
+            { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
+            { tab: 'reminders' as const, label: 'Pengingat', icon: Bell },
+            { tab: 'report' as const, label: 'Laporan', icon: FileSpreadsheet },
+          ].map((item) => (
+            <button
+              key={item.tab}
+              type="button"
+              onClick={() => {
+                setActiveMainTab(item.tab);
+                setIsMobileMoreMenuOpen(false);
+              }}
+              className={`relative flex h-[62px] flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-bold transition-colors ${
+                activeMainTab === item.tab ? 'text-indigo-600' : 'text-slate-500'
+              }`}
+            >
+              {activeMainTab === item.tab && (
+                <span className="absolute top-0 h-1 w-7 rounded-b-full bg-indigo-600" />
+              )}
+              <item.icon className={`h-5 w-5 ${activeMainTab === item.tab ? 'fill-indigo-50' : ''}`} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setIsMobileMoreMenuOpen((open) => !open)}
+            className={`relative flex h-[62px] flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-bold ${
+              isMobileMoreMenuOpen || ['ai_performance', 'ideas', 'team_connect', 'voice_ai'].includes(activeMainTab)
+                ? 'text-indigo-600'
+                : 'text-slate-500'
+            }`}
+          >
+            <Layers className="h-5 w-5" />
+            <span>Lainnya</span>
+          </button>
+        </div>
+      </nav>
+
+      <div className="hidden lg:block fixed bottom-6 right-6 z-40 print:hidden">
         <button
           type="button"
           onClick={() => {

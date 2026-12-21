@@ -124,3 +124,30 @@
     animation: none;
   }
 }
+
+@media (max-width: 1023px) {
+  body {
+    overscroll-behavior-y: contain;
+  }
+
+  table {
+    font-size: 12px;
+  }
+
+  th,
+  td {
+    white-space: normal;
+  }
+
+  .table-scroll-wrapper,
+  [class*="overflow-x-auto"] {
+    overscroll-behavior-inline: contain;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
