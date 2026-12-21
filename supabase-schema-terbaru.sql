@@ -301,7 +301,7 @@ using (bucket_id = 'work-evidence');
 -- ============================================================================
 
 create table if not exists public.subscriptions (
-  user_id uuid primary key references auth.users(id) on delete cascade,
+  user_id text primary key,
   user_email text not null default '',
   user_name text not null default 'User',
   plan text not null default 'trial_14d',
@@ -323,6 +323,38 @@ create table if not exists public.subscriptions (
   constraint subscriptions_status_check
     check (status in ('trial_active', 'invite_active', 'active', 'pending', 'expired'))
 );
+
+-- Normalisasi tipe kolom lama agar tidak terjadi uuid = text.
+do $$
+declare
+  fk_name text;
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'subscriptions'
+      and column_name = 'user_id'
+      and data_type <> 'text'
+  ) then
+    for fk_name in
+      select tc.constraint_name
+      from information_schema.table_constraints tc
+      join information_schema.key_column_usage kcu
+        on tc.constraint_name = kcu.constraint_name
+       and tc.table_schema = kcu.table_schema
+      where tc.table_schema = 'public'
+        and tc.table_name = 'subscriptions'
+        and tc.constraint_type = 'FOREIGN KEY'
+        and kcu.column_name = 'user_id'
+    loop
+      execute format('alter table public.subscriptions drop constraint %I', fk_name);
+    end loop;
+    alter table public.subscriptions
+      alter column user_id type text using user_id::text;
+  end if;
+end;
+$$;
 
 alter table public.subscriptions add column if not exists user_email text not null default '';
 alter table public.subscriptions add column if not exists user_name text not null default 'User';
@@ -428,21 +460,37 @@ create table if not exists public.invite_codes (
   id uuid primary key default gen_random_uuid(),
   code text unique not null,
   is_used boolean not null default false,
-  used_by uuid references auth.users(id) on delete set null,
+  used_by text,
   used_at timestamptz,
   duration_days integer not null default 30,
   created_at timestamptz not null default now()
 );
 
+do $$
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'invite_codes'
+      and column_name = 'used_by'
+      and data_type <> 'text'
+  ) then
+    alter table public.invite_codes
+      alter column used_by type text using used_by::text;
+  end if;
+end;
+$$;
+
 alter table public.invite_codes add column if not exists is_used boolean not null default false;
-alter table public.invite_codes add column if not exists used_by uuid references auth.users(id) on delete set null;
+alter table public.invite_codes add column if not exists used_by text;
 alter table public.invite_codes add column if not exists used_at timestamptz;
 alter table public.invite_codes add column if not exists duration_days integer not null default 30;
 
 create table if not exists public.payment_transactions (
   id uuid primary key default gen_random_uuid(),
   order_id text unique not null,
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id text not null,
   gateway text not null default 'midtrans',
   payment_method text not null default 'qris',
   gross_amount integer not null,
@@ -457,6 +505,37 @@ create table if not exists public.payment_transactions (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+do $$
+declare
+  fk_name text;
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'payment_transactions'
+      and column_name = 'user_id'
+      and data_type <> 'text'
+  ) then
+    for fk_name in
+      select tc.constraint_name
+      from information_schema.table_constraints tc
+      join information_schema.key_column_usage kcu
+        on tc.constraint_name = kcu.constraint_name
+       and tc.table_schema = kcu.table_schema
+      where tc.table_schema = 'public'
+        and tc.table_name = 'payment_transactions'
+        and tc.constraint_type = 'FOREIGN KEY'
+        and kcu.column_name = 'user_id'
+    loop
+      execute format('alter table public.payment_transactions drop constraint %I', fk_name);
+    end loop;
+    alter table public.payment_transactions
+      alter column user_id type text using user_id::text;
+  end if;
+end;
+$$;
 
 alter table public.payment_transactions add column if not exists payment_gateway_id text;
 alter table public.payment_transactions add column if not exists qr_string text;
@@ -479,12 +558,12 @@ alter table public.payment_transactions enable row level security;
 drop policy if exists "Users read own subscription" on public.subscriptions;
 create policy "Users read own subscription"
   on public.subscriptions for select
-  using (auth.uid() = user_id);
+  using (auth.uid()::text = user_id);
 
 drop policy if exists "Users read own payment transactions" on public.payment_transactions;
 create policy "Users read own payment transactions"
   on public.payment_transactions for select
-  using (auth.uid() = user_id);
+  using (auth.uid()::text = user_id);
 
 -- Developer/dashboard mengelola kode undangan; RLS terbuka read tidak diberikan.
 drop policy if exists "Users cannot read invite codes" on public.invite_codes;
@@ -517,7 +596,7 @@ begin
     invoice_history
   )
   values (
-    new.id,
+    new.id::text,
     coalesce(new.email, ''),
     coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1)),
     'trial_14d',
@@ -562,7 +641,7 @@ for each row execute function public.sync_subscription_expiry();
 
 create or replace function public.get_my_subscription()
 returns table (
-  user_id uuid,
+  user_id text,
   plan text,
   status text,
   trial_used boolean,
@@ -581,7 +660,7 @@ as $$
 begin
   update public.subscriptions s
   set status = 'expired', updated_at = now()
-  where s.user_id = auth.uid()
+  where s.user_id = auth.uid()::text
     and s.expires_at is not null
     and s.expires_at <= now()
     and s.status <> 'expired';
@@ -600,7 +679,7 @@ begin
     s.payment_gateway_id,
     s.invoice_history
   from public.subscriptions s
-  where s.user_id = auth.uid();
+  where s.user_id = auth.uid()::text;
 end;
 $$;
 
@@ -611,7 +690,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_user_id uuid := auth.uid();
+  v_user_id text := auth.uid()::text;
   v_code public.invite_codes%rowtype;
   v_subscription public.subscriptions%rowtype;
   v_end timestamptz;
