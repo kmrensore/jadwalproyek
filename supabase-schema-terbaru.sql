@@ -324,6 +324,93 @@ create table if not exists public.subscriptions (
     check (status in ('trial_active', 'invite_active', 'active', 'pending', 'expired'))
 );
 
+alter table public.subscriptions add column if not exists user_email text not null default '';
+alter table public.subscriptions add column if not exists user_name text not null default 'User';
+alter table public.subscriptions add column if not exists plan text not null default 'trial_14d';
+alter table public.subscriptions add column if not exists status text not null default 'trial_active';
+alter table public.subscriptions add column if not exists trial_used boolean not null default false;
+alter table public.subscriptions add column if not exists invite_code_used boolean not null default false;
+alter table public.subscriptions add column if not exists price_per_month integer not null default 27000;
+alter table public.subscriptions add column if not exists started_at timestamptz;
+alter table public.subscriptions add column if not exists expires_at timestamptz;
+alter table public.subscriptions add column if not exists current_period_end timestamptz;
+alter table public.subscriptions add column if not exists last_payment_date timestamptz;
+alter table public.subscriptions add column if not exists payment_method text;
+alter table public.subscriptions add column if not exists payment_gateway_id text;
+alter table public.subscriptions add column if not exists invoice_history jsonb not null default '[]'::jsonb;
+alter table public.subscriptions add column if not exists created_at timestamptz not null default now();
+alter table public.subscriptions add column if not exists updated_at timestamptz not null default now();
+
+-- Lepaskan constraint lama terlebih dahulu agar nilai lama dapat dimigrasikan.
+alter table public.subscriptions drop constraint if exists subscriptions_plan_check;
+alter table public.subscriptions drop constraint if exists subscriptions_status_check;
+
+-- Migrasi nilai lama sebelum constraints baru diterapkan.
+update public.subscriptions
+set plan = case
+  when lower(coalesce(trim(plan), '')) in ('trial_14d', 'free_trial_14d') then 'trial_14d'
+  when lower(coalesce(trim(plan), '')) in ('invite_code', 'invitation', 'invite') then 'invite_code'
+  when lower(coalesce(trim(plan), '')) in (
+    'pro_monthly',
+    'pro',
+    'professional',
+    'monthly',
+    'paid',
+    'free_trial_7d',
+    'trial_7d',
+    'trial'
+  ) then case
+    when lower(coalesce(trim(plan), '')) in ('free_trial_7d', 'trial_7d', 'trial') then 'trial_14d'
+    else 'pro_monthly'
+  end
+  else 'trial_14d'
+end
+where plan is null
+   or btrim(plan) = ''
+   or lower(trim(plan)) not in (
+     'trial_14d',
+     'invite_code',
+     'pro_monthly'
+   );
+
+update public.subscriptions
+set plan = 'trial_14d'
+where plan is null;
+
+update public.subscriptions
+set status = case
+  when lower(coalesce(trim(status), '')) in ('trial_active', 'trial', 'free_trial') then 'trial_active'
+  when lower(coalesce(trim(status), '')) in ('invite_active', 'invitation_active') then 'invite_active'
+  when lower(coalesce(trim(status), '')) in ('active', 'paid', 'subscription_active') then 'active'
+  when lower(coalesce(trim(status), '')) in ('pending', 'waiting', 'payment_pending') then 'pending'
+  else 'expired'
+end
+where status is null
+   or btrim(status) = ''
+   or lower(trim(status)) not in (
+     'trial_active',
+     'invite_active',
+     'active',
+     'pending',
+     'expired'
+   );
+
+update public.subscriptions
+set status = 'expired'
+where status is null;
+
+update public.subscriptions
+set trial_used = coalesce(trial_used, plan = 'trial_14d')
+where trial_used is null;
+
+update public.subscriptions
+set invite_code_used = coalesce(invite_code_used, plan = 'invite_code')
+where invite_code_used is null;
+
+update public.subscriptions
+set current_period_end = coalesce(current_period_end, expires_at)
+where current_period_end is null;
+
 alter table public.subscriptions drop constraint if exists subscriptions_plan_check;
 alter table public.subscriptions add constraint subscriptions_plan_check
   check (plan in ('trial_14d', 'invite_code', 'pro_monthly'));
