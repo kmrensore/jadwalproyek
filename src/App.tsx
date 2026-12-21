@@ -7146,10 +7146,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   type="button"
                   onClick={() => {
                     setIsMobileSidebarOpen(false);
-                    handleQuickClockIn();
+                    openCameraForAttendance('in');
                   }}
                   className="py-2.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
-                  title="Klik untuk langsung Clock In & simpan jam masuk ke Supabase"
+                  title="Clock In dengan atau tanpa foto"
                 >
                   <Play className="w-3 h-3 fill-current shrink-0" />
                   <span>{myTodayAttendance?.checkInTime ? `In (${myTodayAttendance.checkInTime})` : 'Clock In'}</span>
@@ -7158,41 +7158,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   type="button"
                   onClick={() => {
                     setIsMobileSidebarOpen(false);
-                    handleQuickClockOut();
+                    openCameraForAttendance('out');
                   }}
                   className="py-2.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
-                  title="Klik untuk langsung Clock Out & simpan jam pulang ke Supabase"
+                  title="Clock Out dengan atau tanpa foto"
                 >
                   <Square className="w-3 h-3 fill-current shrink-0" />
                   <span>{myTodayAttendance?.checkOutTime ? `Out (${myTodayAttendance.checkOutTime})` : 'Clock Out'}</span>
-                </button>
-              </div>
-
-              {/* Opsi Tambahan: Clock In / Out dengan Foto Kamera & GPS */}
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileSidebarOpen(false);
-                    openCameraForAttendance('in');
-                  }}
-                  className="py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px] flex items-center justify-center gap-1 transition-colors cursor-pointer"
-                  title="Clock In dengan Foto Kamera & GPS"
-                >
-                  <Camera className="w-3 h-3 text-emerald-600 shrink-0" />
-                  <span>Foto In</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileSidebarOpen(false);
-                    openCameraForAttendance('out');
-                  }}
-                  className="py-1.5 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold text-[10px] flex items-center justify-center gap-1 transition-colors cursor-pointer"
-                  title="Clock Out dengan Foto Kamera & GPS"
-                >
-                  <Camera className="w-3 h-3 text-rose-600 shrink-0" />
-                  <span>Foto Out</span>
                 </button>
               </div>
 
@@ -7225,15 +7197,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
           <div className="p-3 border-b border-slate-100 space-y-2">
             <button
               type="button"
-              onClick={() => {
-                setActiveMainTab('ideas');
-                setIsMobileSidebarOpen(false);
-              }}
-              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+              className={`hidden lg:flex w-full items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
                 activeMainTab === 'ideas'
                   ? 'bg-amber-500 text-white shadow-md'
                   : 'bg-amber-50/80 hover:bg-amber-100/90 text-amber-900 border border-amber-200 shadow-2xs'
               }`}
+              onClick={() => {
+                setActiveMainTab('ideas');
+                setIsMobileSidebarOpen(false);
+              }}
             >
               <div className="flex items-center gap-2">
                 <Lightbulb className={`w-4 h-4 ${activeMainTab === 'ideas' ? 'text-white' : 'text-amber-500'}`} />
@@ -7246,15 +7218,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
             <button
               type="button"
-              onClick={() => {
-                setActiveMainTab('team_connect');
-                setIsMobileSidebarOpen(false);
-              }}
-              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+              className={`hidden lg:flex w-full items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
                 activeMainTab === 'team_connect'
                   ? 'bg-emerald-600 text-white shadow-md'
                   : 'bg-emerald-50/80 hover:bg-emerald-100/90 text-emerald-900 border border-emerald-200 shadow-2xs'
               }`}
+              onClick={() => {
+                setActiveMainTab('team_connect');
+                setIsMobileSidebarOpen(false);
+              }}
             >
               <div className="flex items-center gap-2">
                 <Users className={`w-4 h-4 ${activeMainTab === 'team_connect' ? 'text-white' : 'text-emerald-600'}`} />
@@ -8419,7 +8391,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => handleQuickClockIn()}
+                      onClick={() => openCameraForAttendance('in')}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
@@ -8427,20 +8399,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleQuickClockOut()}
+                      onClick={() => openCameraForAttendance('out')}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-md transition-all cursor-pointer"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                       <span>{myTodayAttendance?.checkOutTime ? `Clock Out (${myTodayAttendance.checkOutTime})` : 'Clock Out Pulang'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openCameraForAttendance('in')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25 text-white border border-white/20 transition-all cursor-pointer"
-                      title="Clock In dengan Foto Selfie & GPS"
-                    >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Foto In/Out</span>
                     </button>
                     <button
                       type="button"
@@ -16072,8 +16035,6 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <div className="grid grid-cols-2 gap-2">
               {[
                 { tab: 'ai_performance' as const, label: 'Performa AI', icon: BrainCircuit, color: 'text-indigo-600 bg-indigo-50 border-indigo-100' },
-                { tab: 'ideas' as const, label: 'Bank Ide', icon: Lightbulb, color: 'text-amber-700 bg-amber-50 border-amber-100' },
-                { tab: 'team_connect' as const, label: 'Team Connect', icon: Users, color: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
                 { tab: 'voice_ai' as const, label: 'Record Voice', icon: Mic, color: 'text-violet-700 bg-violet-50 border-violet-100' },
               ].map((item) => (
                 <button
