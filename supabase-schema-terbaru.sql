@@ -296,6 +296,308 @@ create policy "Allow public delete work evidence"
 on storage.objects for delete
 using (bucket_id = 'work-evidence');
 
+-- ============================================================================
+-- SISTEM LANGGANAN 14 HARI / INVITE CODE 30 HARI / PROFESIONAL QRIS 30 HARI
+-- ============================================================================
+
+create table if not exists public.subscriptions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  user_email text not null default '',
+  user_name text not null default 'User',
+  plan text not null default 'trial_14d',
+  status text not null default 'trial_active',
+  trial_used boolean not null default false,
+  invite_code_used boolean not null default false,
+  price_per_month integer not null default 27000,
+  started_at timestamptz,
+  expires_at timestamptz,
+  current_period_end timestamptz,
+  last_payment_date timestamptz,
+  payment_method text,
+  payment_gateway_id text,
+  invoice_history jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint subscriptions_plan_check
+    check (plan in ('trial_14d', 'invite_code', 'pro_monthly')),
+  constraint subscriptions_status_check
+    check (status in ('trial_active', 'invite_active', 'active', 'pending', 'expired'))
+);
+
+alter table public.subscriptions drop constraint if exists subscriptions_plan_check;
+alter table public.subscriptions add constraint subscriptions_plan_check
+  check (plan in ('trial_14d', 'invite_code', 'pro_monthly'));
+alter table public.subscriptions drop constraint if exists subscriptions_status_check;
+alter table public.subscriptions add constraint subscriptions_status_check
+  check (status in ('trial_active', 'invite_active', 'active', 'pending', 'expired'));
+
+alter table public.subscriptions add column if not exists trial_used boolean not null default false;
+alter table public.subscriptions add column if not exists invite_code_used boolean not null default false;
+alter table public.subscriptions add column if not exists current_period_end timestamptz;
+alter table public.subscriptions add column if not exists payment_gateway_id text;
+alter table public.subscriptions add column if not exists updated_at timestamptz not null default now();
+
+create table if not exists public.invite_codes (
+  id uuid primary key default gen_random_uuid(),
+  code text unique not null,
+  is_used boolean not null default false,
+  used_by uuid references auth.users(id) on delete set null,
+  used_at timestamptz,
+  duration_days integer not null default 30,
+  created_at timestamptz not null default now()
+);
+
+alter table public.invite_codes add column if not exists is_used boolean not null default false;
+alter table public.invite_codes add column if not exists used_by uuid references auth.users(id) on delete set null;
+alter table public.invite_codes add column if not exists used_at timestamptz;
+alter table public.invite_codes add column if not exists duration_days integer not null default 30;
+
+create table if not exists public.payment_transactions (
+  id uuid primary key default gen_random_uuid(),
+  order_id text unique not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  gateway text not null default 'midtrans',
+  payment_method text not null default 'qris',
+  gross_amount integer not null,
+  transaction_status text not null default 'pending',
+  fraud_status text,
+  payment_gateway_id text,
+  qr_string text,
+  qr_url text,
+  raw_notification jsonb,
+  paid_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.payment_transactions add column if not exists payment_gateway_id text;
+alter table public.payment_transactions add column if not exists qr_string text;
+alter table public.payment_transactions add column if not exists qr_url text;
+alter table public.payment_transactions add column if not exists raw_notification jsonb;
+
+create index if not exists idx_subscriptions_expires_at
+  on public.subscriptions (expires_at);
+create index if not exists idx_payment_transactions_user
+  on public.payment_transactions (user_id);
+create index if not exists idx_payment_transactions_order
+  on public.payment_transactions (order_id);
+create index if not exists idx_invite_codes_code
+  on public.invite_codes (code);
+
+alter table public.subscriptions enable row level security;
+alter table public.invite_codes enable row level security;
+alter table public.payment_transactions enable row level security;
+
+drop policy if exists "Users read own subscription" on public.subscriptions;
+create policy "Users read own subscription"
+  on public.subscriptions for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users read own payment transactions" on public.payment_transactions;
+create policy "Users read own payment transactions"
+  on public.payment_transactions for select
+  using (auth.uid() = user_id);
+
+-- Developer/dashboard mengelola kode undangan; RLS terbuka read tidak diberikan.
+drop policy if exists "Users cannot read invite codes" on public.invite_codes;
+create policy "Users cannot read invite codes"
+  on public.invite_codes for select
+  using (false);
+
+create or replace function public.initialize_subscription_on_signup()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  start_time timestamptz := now();
+  end_time timestamptz := now() + interval '14 days';
+begin
+  insert into public.subscriptions (
+    user_id,
+    user_email,
+    user_name,
+    plan,
+    status,
+    trial_used,
+    invite_code_used,
+    price_per_month,
+    started_at,
+    expires_at,
+    current_period_end,
+    invoice_history
+  )
+  values (
+    new.id,
+    coalesce(new.email, ''),
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1)),
+    'trial_14d',
+    'trial_active',
+    true,
+    false,
+    27000,
+    start_time,
+    end_time,
+    end_time,
+    '[]'::jsonb
+  )
+  on conflict (user_id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_subscription_created on auth.users;
+create trigger on_auth_user_subscription_created
+after insert on auth.users
+for each row execute function public.initialize_subscription_on_signup();
+
+create or replace function public.sync_subscription_expiry()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.expires_at is not null and new.expires_at <= now() then
+    new.status := 'expired';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists subscription_expiry_before_write on public.subscriptions;
+create trigger subscription_expiry_before_write
+before insert or update on public.subscriptions
+for each row execute function public.sync_subscription_expiry();
+
+create or replace function public.get_my_subscription()
+returns table (
+  user_id uuid,
+  plan text,
+  status text,
+  trial_used boolean,
+  invite_code_used boolean,
+  started_at timestamptz,
+  expires_at timestamptz,
+  current_period_end timestamptz,
+  last_payment_date timestamptz,
+  payment_gateway_id text,
+  invoice_history jsonb
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.subscriptions s
+  set status = 'expired', updated_at = now()
+  where s.user_id = auth.uid()
+    and s.expires_at is not null
+    and s.expires_at <= now()
+    and s.status <> 'expired';
+
+  return query
+  select
+    s.user_id,
+    s.plan,
+    s.status,
+    s.trial_used,
+    s.invite_code_used,
+    s.started_at,
+    s.expires_at,
+    s.current_period_end,
+    s.last_payment_date,
+    s.payment_gateway_id,
+    s.invoice_history
+  from public.subscriptions s
+  where s.user_id = auth.uid();
+end;
+$$;
+
+create or replace function public.redeem_invite_code(p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_code public.invite_codes%rowtype;
+  v_subscription public.subscriptions%rowtype;
+  v_end timestamptz;
+begin
+  if v_user_id is null then
+    raise exception 'Anda harus masuk terlebih dahulu';
+  end if;
+
+  select * into v_subscription
+  from public.subscriptions
+  where user_id = v_user_id
+  for update;
+
+  if not found then
+    insert into public.subscriptions (
+      user_id, plan, status, trial_used, invite_code_used,
+      started_at, expires_at, current_period_end
+    )
+    values (
+      v_user_id, 'trial_14d', 'trial_active', false, false,
+      now(), now() + interval '14 days', now() + interval '14 days'
+    )
+    returning * into v_subscription;
+  end if;
+
+  if v_subscription.invite_code_used then
+    return jsonb_build_object('success', false, 'message', 'Kode undangan hanya dapat digunakan satu kali seumur hidup.');
+  end if;
+
+  select * into v_code
+  from public.invite_codes
+  where upper(code) = upper(btrim(p_code))
+  for update;
+
+  if not found then
+    return jsonb_build_object('success', false, 'message', 'Kode undangan tidak ditemukan.');
+  end if;
+
+  if v_code.is_used then
+    return jsonb_build_object('success', false, 'message', 'Kode undangan sudah pernah digunakan.');
+  end if;
+
+  v_end := now() + make_interval(days => greatest(v_code.duration_days, 1));
+
+  update public.invite_codes
+  set is_used = true,
+      used_by = v_user_id,
+      used_at = now()
+  where id = v_code.id;
+
+  update public.subscriptions
+  set plan = 'invite_code',
+      status = 'invite_active',
+      invite_code_used = true,
+      started_at = now(),
+      expires_at = v_end,
+      current_period_end = v_end,
+      payment_method = 'Invite Code',
+      updated_at = now()
+  where user_id = v_user_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'message', 'Kode undangan berhasil digunakan.',
+    'expires_at', v_end,
+    'duration_days', v_code.duration_days
+  );
+end;
+$$;
+
+grant execute on function public.redeem_invite_code(text) to authenticated;
+grant execute on function public.get_my_subscription() to authenticated;
+
 -- ----------------------------------------------------------------------------
 -- 9. INDEX UNTUK PERFORMA QUERY
 -- ----------------------------------------------------------------------------

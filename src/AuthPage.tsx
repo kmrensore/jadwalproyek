@@ -50,8 +50,9 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanType>('free_trial_7d');
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('QRIS Instan');
+  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanType>('trial_14d');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('QRIS Midtrans Production');
+  const [inviteCode, setInviteCode] = useState<string>('');
 
   // =========================================================================
   // STATE INTERAKTIF KURSOR: EFEK AWAN-AWAN & BLUR DINAMIS ALA DEEPMIND
@@ -114,6 +115,9 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
           if (res.user) {
             if (db.initSubscriptionOnSignUp) {
               db.initSubscriptionOnSignUp(res.user, selectedPlan, selectedPaymentMethod);
+            }
+            if (selectedPlan === 'invite_code' && inviteCode.trim() && (db as any).redeemInviteCode) {
+              await (db as any).redeemInviteCode(inviteCode.trim());
             }
             onAuthSuccess(res.user);
             return;
@@ -2277,6 +2281,8 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                     onSelectPlan={setSelectedPlan}
                     selectedPaymentMethod={selectedPaymentMethod}
                     onSelectPaymentMethod={setSelectedPaymentMethod}
+                    inviteCode={inviteCode}
+                    onInviteCodeChange={setInviteCode}
                   />
                 </div>
               )}
@@ -2293,8 +2299,10 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                     <span>
                       {isSignUp
                         ? selectedPlan === 'pro_monthly'
-                          ? `Bayar Rp ${MONTHLY_SUBSCRIPTION_PRICE.toLocaleString('id-ID')} & Daftar`
-                          : `Mulai Free Trial ${FREE_TRIAL_DAYS} Hari`
+                          ? `Daftar & Siapkan QRIS Rp ${MONTHLY_SUBSCRIPTION_PRICE.toLocaleString('id-ID')}`
+                          : selectedPlan === 'invite_code'
+                            ? 'Daftar & Gunakan Kode Undangan'
+                            : `Mulai Trial ${FREE_TRIAL_DAYS} Hari`
                         : 'Masuk Sekarang'}
                     </span>
                     <ArrowRight className="w-4 h-4" />

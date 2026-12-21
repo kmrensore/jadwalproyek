@@ -1,34 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  CreditCard,
-  ShieldCheck,
-  Clock,
-  Lock,
-  CheckCircle2,
-  Sparkles,
   AlertTriangle,
-  QrCode,
-  Building2,
-  Wallet,
-  Copy,
   Check,
-  X,
-  Calendar,
-  Zap,
-  RefreshCw,
+  Clock,
+  Copy,
+  CreditCard,
+  KeyRound,
+  Lock,
   LogOut,
+  QrCode,
   Receipt,
-  ArrowRight,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+  X,
 } from 'lucide-react';
 import type {
-  UserProfile,
   SubscriptionInfo,
   SubscriptionPlanType,
+  UserProfile,
 } from './types';
 import { db } from './db';
 
 export const MONTHLY_SUBSCRIPTION_PRICE = 27000;
-export const FREE_TRIAL_DAYS = 7;
+export const FREE_TRIAL_DAYS = 14;
 
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
@@ -40,26 +35,28 @@ export function formatRupiah(amount: number): string {
 }
 
 export function getSubscriptionRemainingDays(sub: SubscriptionInfo | null): number {
-  if (!sub || sub.status === 'expired') return 0;
-  const diffMs = new Date(sub.expiresAt).getTime() - Date.now();
+  if (!sub) return 0;
+  const expiresAt = sub.expiresAt || sub.currentPeriodEnd;
+  if (!expiresAt) return 0;
+  const diffMs = new Date(expiresAt).getTime() - Date.now();
   if (diffMs <= 0) return 0;
-  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 1000));
 }
 
 export function isSubscriptionLocked(sub: SubscriptionInfo | null): boolean {
-  if (!sub) return false;
-  if (sub.status === 'expired') return true;
-  return new Date(sub.expiresAt).getTime() <= Date.now();
+  if (!sub) return true;
+  const expiresAt = sub.expiresAt || sub.currentPeriodEnd;
+  if (!expiresAt) return true;
+  return sub.status === 'expired' || new Date(expiresAt).getTime() <= Date.now();
 }
 
-// ============================================================================
-// 1. KOMPONEN PEMILIH PAKET SAAT DAFTAR BARU (SIGN UP DI AUTHPAGE)
-// ============================================================================
 interface SubscriptionPlanSelectorProps {
   selectedPlan: SubscriptionPlanType;
   onSelectPlan: (plan: SubscriptionPlanType) => void;
   selectedPaymentMethod: string;
   onSelectPaymentMethod: (method: string) => void;
+  inviteCode?: string;
+  onInviteCodeChange?: (code: string) => void;
 }
 
 export function SubscriptionPlanSelector({
@@ -67,121 +64,271 @@ export function SubscriptionPlanSelector({
   onSelectPlan,
   selectedPaymentMethod,
   onSelectPaymentMethod,
+  inviteCode = '',
+  onInviteCodeChange,
 }: SubscriptionPlanSelectorProps) {
+  const options: Array<{
+    id: SubscriptionPlanType;
+    label: string;
+    price: string;
+    description: string;
+  }> = [
+    {
+      id: 'trial_14d',
+      label: 'Trial 14 Hari',
+      price: 'Gratis',
+      description: 'Satu kali untuk akun baru dan tidak dapat diulang.',
+    },
+    {
+      id: 'invite_code',
+      label: 'Kode Undangan',
+      price: '30 Hari',
+      description: 'Gunakan kode undangan developer hanya satu kali seumur hidup.',
+    },
+    {
+      id: 'pro_monthly',
+      label: 'Profesional',
+      price: 'Rp 27.000 / 30 Hari',
+      description: 'Pembayaran resmi Midtrans Production menggunakan QRIS.',
+    },
+  ];
+
   return (
     <div className="space-y-3 pt-1">
-      <div className="flex items-center justify-between">
-        <label className="text-xs font-bold text-white/90 flex items-center gap-1.5">
-          <CreditCard className="w-3.5 h-3.5 text-[#38bdf8]" />
-          <span>Pilih Paket Langganan Akun</span>
-        </label>
-        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/30">
-          Wajib Saat Pendaftaran
-        </span>
-      </div>
-
-      {/* 2 Pilihan Paket: Free Trial 7 Hari vs Langganan Pro Rp 27.000/Bulan */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        {/* Paket 1: Free Trial 7 Hari */}
-        <button
-          type="button"
-          onClick={() => onSelectPlan('free_trial_7d')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative overflow-hidden ${
-            selectedPlan === 'free_trial_7d'
-              ? 'bg-gradient-to-b from-[#0071e3]/30 to-[#0a1b38]/90 border-[#38bdf8] shadow-lg shadow-[#0071e3]/20'
-              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-white/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 mb-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-              Free 7 Hari
-            </span>
-            <div
-              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                selectedPlan === 'free_trial_7d'
-                  ? 'border-[#38bdf8] bg-[#38bdf8] text-black'
-                  : 'border-white/30'
-              }`}
-            >
-              {selectedPlan === 'free_trial_7d' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-            </div>
-          </div>
-          <div className="font-black text-sm text-white">Rp 0 / 7 Hari</div>
-          <p className="text-[10px] text-blue-100/75 mt-1 leading-relaxed">
-            Akses penuh selama 7 hari pertama. Setelah 7 hari habis, akun terkunci otomatis &amp; lanjut Rp 27.000/bln.
-          </p>
-        </button>
-
-        {/* Paket 2: Langganan Pro Bulanan Rp 27.000 */}
-        <button
-          type="button"
-          onClick={() => onSelectPlan('pro_monthly')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative overflow-hidden ${
-            selectedPlan === 'pro_monthly'
-              ? 'bg-gradient-to-b from-amber-500/25 to-[#0a1b38]/90 border-amber-400 shadow-lg shadow-amber-500/20'
-              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-white/70'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 mb-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40">
-              Pro Bulanan
-            </span>
-            <div
-              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                selectedPlan === 'pro_monthly'
-                  ? 'border-amber-400 bg-amber-400 text-black'
-                  : 'border-white/30'
-              }`}
-            >
-              {selectedPlan === 'pro_monthly' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-            </div>
-          </div>
-          <div className="font-black text-sm text-white">Rp 27.000 / Bln</div>
-          <p className="text-[10px] text-blue-100/75 mt-1 leading-relaxed">
-            Langsung aktif 30 hari penuh tanpa kunci layar, termasuk Team Connect, AI &amp; Ekspor Laporan.
-          </p>
-        </button>
-      </div>
-
-      {/* Pilihan Metode Pembayaran jika memilih Pro Bulanan Rp 27.000 saat daftar */}
-      {selectedPlan === 'pro_monthly' && (
-        <div className="p-3 rounded-2xl bg-white/[0.05] border border-amber-400/30 space-y-2 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-amber-300">Metode Pembayaran (Rp 27.000):</span>
-            <span className="text-emerald-300 font-semibold">Aktivasi Instan</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-            {['QRIS Instan', 'BCA Virtual Account', 'GoPay / OVO / DANA'].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onSelectPaymentMethod(m)}
-                className={`py-1.5 px-2 rounded-xl font-bold border text-center transition-all cursor-pointer ${
-                  selectedPaymentMethod === m
-                    ? 'bg-amber-400 text-black border-amber-300'
-                    : 'bg-black/40 text-white/70 border-white/10 hover:text-white'
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            onClick={() => onSelectPlan(option.id)}
+            className={`relative overflow-hidden rounded-2xl border p-3 text-left transition-all ${
+              selectedPlan === option.id
+                ? 'border-sky-400 bg-sky-500/20 shadow-lg shadow-sky-500/10'
+                : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08]'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-sky-200">
+                {option.label}
+              </span>
+              <span
+                className={`grid h-4 w-4 place-items-center rounded-full border ${
+                  selectedPlan === option.id
+                    ? 'border-sky-300 bg-sky-300 text-slate-950'
+                    : 'border-white/30'
                 }`}
               >
-                {m}
-              </button>
-            ))}
-          </div>
+                {selectedPlan === option.id && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+              </span>
+            </div>
+            <div className="mt-1 text-sm font-black text-white">{option.price}</div>
+            <p className="mt-1 text-[10px] leading-relaxed text-blue-100/75">{option.description}</p>
+          </button>
+        ))}
+      </div>
+
+      {selectedPlan === 'invite_code' && (
+        <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3">
+          <label className="mb-1.5 block text-[10px] font-bold text-emerald-200">
+            Masukkan kode undangan
+          </label>
+          <input
+            value={inviteCode}
+            onChange={(event) => onInviteCodeChange?.(event.target.value.toUpperCase())}
+            placeholder="CONTOH-KODE-ANDA"
+            className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-xs font-mono font-bold text-white placeholder-white/40 outline-none focus:border-emerald-400"
+          />
         </div>
       )}
 
-      <div className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-400/20 flex items-center gap-2 text-[10px] text-blue-200">
-        <ShieldCheck className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-        <span>
-          Tarif tetap <strong>Rp 27.000/bulan</strong>. Jika masa aktif berakhir, workspace terkunci otomatis hingga diperpanjang.
-        </span>
+      {selectedPlan === 'pro_monthly' && (
+        <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3">
+          <div className="text-[10px] font-bold text-amber-200">
+            Pembayaran hanya melalui QRIS Midtrans Production
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectPaymentMethod('Midtrans QRIS Production')}
+            className={`mt-2 flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-black ${
+              selectedPaymentMethod === 'Midtrans QRIS Production'
+                ? 'border-amber-300 bg-amber-300 text-slate-950'
+                : 'border-white/10 bg-black/30 text-white'
+            }`}
+          >
+            <QrCode className="h-4 w-4" />
+            QRIS Rp 27.000
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SubscriptionPaywallGateProps {
+  currentUser?: UserProfile;
+  user?: UserProfile;
+  subscription: SubscriptionInfo | null;
+  onSubscriptionUpdated?: (updated: SubscriptionInfo) => void;
+  onLogout: () => void;
+}
+
+export function SubscriptionPaywallGate({
+  currentUser: propCurrentUser,
+  user: propUser,
+  onSubscriptionUpdated,
+  onLogout,
+}: SubscriptionPaywallGateProps) {
+  const [option, setOption] = useState<'invite_code' | 'pro_monthly'>('pro_monthly');
+  const [inviteCode, setInviteCode] = useState('');
+  const [processing, setProcessing] = useState(false);
+  const [message, setMessage] = useState('');
+  const [qrUrl, setQrUrl] = useState('');
+  const [qrString, setQrString] = useState('');
+
+  const currentUser: UserProfile = propCurrentUser || propUser || {
+    id: 'owner-admin',
+    fullName: 'User',
+    phone: '-',
+    email: 'user@buktikerja.id',
+  };
+
+  const redeem = async () => {
+    if (!inviteCode.trim()) {
+      setMessage('Masukkan kode undangan.');
+      return;
+    }
+    setProcessing(true);
+    const result = await (db as any).redeemInviteCode(inviteCode);
+    setProcessing(false);
+    setMessage(result.message);
+    if (result.success) {
+      const remote = await (db as any).fetchRemoteSubscription?.(currentUser.id);
+      if (remote) onSubscriptionUpdated?.(remote);
+    }
+  };
+
+  const createQris = async () => {
+    setProcessing(true);
+    setMessage('');
+    const result = await (db as any).createMidtransQris();
+    setProcessing(false);
+    if (!result.success) {
+      setMessage(result.error || 'Gagal membuat QRIS.');
+      return;
+    }
+    setQrUrl(result.qrUrl || '');
+    setQrString(result.qrString || '');
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/95 p-3 backdrop-blur-xl sm:p-4">
+      <div className="my-auto w-full max-w-lg overflow-hidden rounded-3xl border border-rose-500/30 bg-slate-950 text-white shadow-2xl">
+        <div className="border-b border-white/10 bg-gradient-to-r from-rose-600/20 to-indigo-950/50 p-5 text-center">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-rose-400/40 bg-rose-500/20 text-rose-300">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h2 className="mt-3 text-xl font-black">Masa Aktif Telah Berakhir</h2>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-300">
+            Pilih salah satu opsi untuk membuka kembali workspace akun {currentUser.fullName}.
+          </p>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setOption('invite_code')}
+              className={`rounded-2xl border p-3 text-left ${
+                option === 'invite_code'
+                  ? 'border-emerald-400 bg-emerald-500/15'
+                  : 'border-white/10 bg-white/[0.04]'
+              }`}
+            >
+              <KeyRound className="h-4 w-4 text-emerald-300" />
+              <div className="mt-2 text-xs font-black">Kode Undangan</div>
+              <div className="text-[10px] text-slate-400">Aktif 30 hari sekali</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOption('pro_monthly')}
+              className={`rounded-2xl border p-3 text-left ${
+                option === 'pro_monthly'
+                  ? 'border-amber-400 bg-amber-500/15'
+                  : 'border-white/10 bg-white/[0.04]'
+              }`}
+            >
+              <QrCode className="h-4 w-4 text-amber-300" />
+              <div className="mt-2 text-xs font-black">Profesional</div>
+              <div className="text-[10px] text-slate-400">Rp 27.000 / 30 hari</div>
+            </button>
+          </div>
+
+          {option === 'invite_code' ? (
+            <div className="space-y-3">
+              <input
+                value={inviteCode}
+                onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+                placeholder="MASUKKAN-KODE-UNDANGAN"
+                className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-3 font-mono text-xs font-bold text-white placeholder-white/30"
+              />
+              <button
+                type="button"
+                disabled={processing}
+                onClick={redeem}
+                className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-xs font-black text-slate-950 disabled:opacity-50"
+              >
+                {processing ? 'Memvalidasi kode...' : 'Aktifkan Kode Undangan'}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {!qrUrl && !qrString && (
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={createQris}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 text-xs font-black text-slate-950 disabled:opacity-50"
+                >
+                  <QrCode className="h-4 w-4" />
+                  {processing ? 'Membuat QRIS...' : 'Bayar Rp 27.000 via QRIS Midtrans'}
+                </button>
+              )}
+              {(qrUrl || qrString) && (
+                <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-center">
+                  {qrUrl && (
+                    <img src={qrUrl} alt="QRIS Midtrans" className="mx-auto h-56 w-56 rounded-xl bg-white object-contain" />
+                  )}
+                  {qrString && !qrUrl && (
+                    <div className="break-all rounded-xl bg-white/10 p-3 font-mono text-[10px]">{qrString}</div>
+                  )}
+                  <p className="mt-3 text-[11px] text-slate-400">
+                    Bayar dengan QRIS dari aplikasi bank atau e-wallet Anda.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {message && (
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-slate-200">
+              {message}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex w-full items-center justify-center gap-1.5 border-t border-white/10 pt-4 text-xs font-bold text-rose-300"
+          >
+            <LogOut className="h-4 w-4" />
+            Keluar Akun
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
-// ============================================================================
-// 2. BADGE STATUS LANGGANAN DI HEADER / SIDEBAR APP.TSX
-// ============================================================================
 interface SubscriptionStatusBadgeProps {
   subscription: SubscriptionInfo | null;
   onOpenModal: () => void;
@@ -193,49 +340,41 @@ export function SubscriptionStatusBadge({
 }: SubscriptionStatusBadgeProps) {
   if (!subscription) return null;
   const remDays = getSubscriptionRemainingDays(subscription);
-  const isTrial = subscription.plan === 'free_trial_7d';
-  const isLocked = isSubscriptionLocked(subscription);
+  const locked = isSubscriptionLocked(subscription);
+  const isTrial = subscription.plan === 'trial_14d';
 
   return (
     <button
       type="button"
       onClick={onOpenModal}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 ${
-        isLocked
-          ? 'bg-rose-600 text-white border-rose-500 animate-pulse shadow-sm'
+      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold ${
+        locked
+          ? 'border-rose-500 bg-rose-600 text-white'
           : isTrial
-          ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
-          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300 shadow-2xs'
+            ? 'border-amber-300 bg-amber-50 text-amber-900'
+            : 'border-emerald-300 bg-emerald-50 text-emerald-900'
       }`}
-      title="Klik untuk mengelola langganan Rp 27.000/bulan atau simulasi kunci layar"
     >
-      {isLocked ? (
+      {locked ? (
         <>
-          <Lock className="w-3.5 h-3.5" />
-          <span>Terkunci • Bayar Rp 27rb</span>
+          <Lock className="h-3.5 w-3.5" />
+          <span>Terkunci</span>
         </>
       ) : isTrial ? (
         <>
-          <Clock className="w-3.5 h-3.5 text-amber-600" />
-          <span>
-            Free 7H: <strong className="font-black">{remDays} Hari Lagi</strong>
-          </span>
+          <Clock className="h-3.5 w-3.5" />
+          <span>Trial: {remDays} hari lagi</span>
         </>
       ) : (
         <>
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-          <span>
-            Pro Aktif <span className="hidden xl:inline">({remDays}h)</span>
-          </span>
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>Aktif: {remDays} hari</span>
         </>
       )}
     </button>
   );
 }
 
-// ============================================================================
-// 3. MODAL PEMBAYARAN & MANAJEMEN LANGGANAN (RP 27.000 / BULAN)
-// ============================================================================
 interface SubscriptionModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -243,8 +382,6 @@ interface SubscriptionModalProps {
   user?: UserProfile;
   subscription: SubscriptionInfo | null;
   onSubscriptionUpdated?: (updated: SubscriptionInfo) => void;
-  onConfirmPayment?: (paymentMethod: string) => void;
-  onSimulateExpire?: () => void;
 }
 
 export function SubscriptionModal({
@@ -252,15 +389,17 @@ export function SubscriptionModal({
   onClose,
   currentUser: propCurrentUser,
   user: propUser,
-  subscription: rawSubscription,
+  subscription,
   onSubscriptionUpdated,
-  onConfirmPayment,
-  onSimulateExpire: propOnSimulateExpire,
 }: SubscriptionModalProps) {
-  const [selectedMethod, setSelectedMethod] = useState<'qris' | 'va' | 'ewallet'>('qris');
-  const [selectedBank, setSelectedBank] = useState<string>('BCA Virtual Account');
-  const [copiedCode, setCopiedCode] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [activeOption, setActiveOption] = useState<SubscriptionPlanType>('pro_monthly');
+  const [inviteCode, setInviteCode] = useState('');
+  const [processing, setProcessing] = useState(false);
+  const [qrUrl, setQrUrl] = useState('');
+  const [qrString, setQrString] = useState('');
+  const [orderId, setOrderId] = useState('');
+  const [message, setMessage] = useState('');
+  const [copied, setCopied] = useState(false);
 
   const currentUser: UserProfile = propCurrentUser || propUser || {
     id: 'owner-admin',
@@ -269,598 +408,213 @@ export function SubscriptionModal({
     email: 'user@buktikerja.id',
   };
 
-  const subscription: SubscriptionInfo = rawSubscription || {
-    userId: currentUser.id,
-    userEmail: currentUser.email,
-    userName: currentUser.fullName,
-    plan: 'free_trial_7d',
-    status: 'trial_active',
-    pricePerMonth: MONTHLY_SUBSCRIPTION_PRICE,
-    startedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-    invoiceHistory: [],
-  };
+  useEffect(() => {
+    if (!isOpen || !orderId) return;
+    const interval = window.setInterval(async () => {
+      const remote = await (db as any).fetchRemoteSubscription?.(currentUser.id);
+      if (remote && remote.status === 'active') {
+        onSubscriptionUpdated?.(remote);
+        setMessage('Pembayaran terverifikasi. Paket Profesional aktif 30 hari.');
+        setProcessing(false);
+        window.clearInterval(interval);
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [isOpen, orderId, currentUser.id, onSubscriptionUpdated]);
 
   if (!isOpen) return null;
 
+  const locked = isSubscriptionLocked(subscription);
   const remDays = getSubscriptionRemainingDays(subscription);
-  const isLocked = isSubscriptionLocked(subscription);
-  const isTrial = subscription.plan === 'free_trial_7d';
 
-  const handlePayNow = () => {
-    setIsProcessing(true);
-    const methodLabel =
-      selectedMethod === 'qris'
-        ? 'QRIS Instan Nasional'
-        : selectedMethod === 'va'
-        ? selectedBank
-        : 'E-Wallet (GoPay/OVO/DANA)';
-
-    setTimeout(() => {
-      if (onConfirmPayment) {
-        onConfirmPayment(methodLabel);
-      } else {
-        const updated = db.activateMonthlySubscription(currentUser, methodLabel);
-        if (onSubscriptionUpdated) onSubscriptionUpdated(updated);
-      }
-      setIsProcessing(false);
-    }, 450);
-  };
-
-  const handleSimulateExpire = () => {
-    if (propOnSimulateExpire) {
-      propOnSimulateExpire();
+  const redeemInvite = async () => {
+    if (!inviteCode.trim()) {
+      setMessage('Masukkan kode undangan.');
       return;
     }
-    const updated = db.simulateExpireSubscription(currentUser);
-    if (onSubscriptionUpdated) onSubscriptionUpdated(updated);
-    onClose();
+    setProcessing(true);
+    const result = await (db as any).redeemInviteCode(inviteCode);
+    setProcessing(false);
+    setMessage(result.message);
+    if (result.success) {
+      const remote = await (db as any).fetchRemoteSubscription?.(currentUser.id);
+      if (remote) onSubscriptionUpdated?.(remote);
+    }
   };
 
-  const handleResetTrial = () => {
-    const updated = db.initSubscriptionOnSignUp(currentUser, 'free_trial_7d');
-    if (onSubscriptionUpdated) onSubscriptionUpdated(updated);
+  const createQris = async () => {
+    setProcessing(true);
+    setMessage('');
+    setQrUrl('');
+    setQrString('');
+    setOrderId('');
+    const result = await (db as any).createMidtransQris();
+    setProcessing(false);
+    if (!result.success) {
+      setMessage(result.error || 'Gagal membuat QRIS.');
+      return;
+    }
+    setOrderId(result.orderId || '');
+    setQrUrl(result.qrUrl || '');
+    setQrString(result.qrString || '');
   };
 
-  const handleCopyPaymentCode = (code: string) => {
+  const copyText = async (text: string) => {
     try {
-      navigator.clipboard.writeText(code);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
     } catch {}
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+      <button
+        type="button"
+        aria-label="Tutup"
         onClick={onClose}
+        className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px]"
       />
-
-      <div className="relative z-10 w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header Modal */}
-        <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600/40 border border-indigo-400/40 flex items-center justify-center text-amber-300 shadow-sm">
-              <CreditCard className="w-5 h-5" />
+      <div className="relative z-10 max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
+          <div>
+            <div className="text-[10px] font-black uppercase tracking-wider text-indigo-600">
+              Langganan BuktiKerja
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-sm sm:text-base text-white">
-                  Langganan Workspace &amp; Status Masa Aktif
-                </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-black">
-                  Rp 27.000 / Bulan
-                </span>
-              </div>
-              <p className="text-[11px] text-indigo-200">
-                Owner: {currentUser.fullName} ({currentUser.email})
-              </p>
-            </div>
+            <h3 className="text-base font-black text-slate-900">Pilih masa aktif</h3>
           </div>
-
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 hover:bg-slate-100"
+            aria-label="Tutup"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Body Modal */}
-        <div className="p-5 overflow-y-auto space-y-5 text-xs">
-          {/* Status Paket Saat Ini */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Paket Aktif Saat Ini:
-                </span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                    isLocked
-                      ? 'bg-rose-100 text-rose-700 border border-rose-300'
-                      : isTrial
-                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  }`}
-                >
-                  {isLocked
-                    ? 'Masa Aktif Habis (Terkunci)'
-                    : isTrial
-                    ? 'Paket Free Trial (7 Hari)'
-                    : 'Paket Pro Bulanan (Aktif)'}
-                </span>
-              </div>
-              <div className="text-sm sm:text-base font-black text-slate-900">
-                {isLocked
-                  ? 'Masa aktif telah berakhir — Silakan perpanjang Rp 27.000/bulan'
-                  : `Sisa Masa Aktif: ${remDays} Hari Lagi`}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Berlaku s/d:{' '}
-                <strong className="text-slate-800">
-                  {new Date(subscription.expiresAt).toLocaleDateString('id-ID', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                </strong>
-              </div>
-            </div>
-
-            {/* Tombol Simulasi Testing Penguncian 7 Hari Habis */}
-            <div className="flex flex-wrap sm:flex-col gap-1.5 shrink-0">
+        <div className="space-y-4 p-5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {[
+              { id: 'trial_14d' as const, title: 'Trial', duration: '14 Hari', icon: Clock },
+              { id: 'invite_code' as const, title: 'Undangan', duration: '30 Hari', icon: KeyRound },
+              { id: 'pro_monthly' as const, title: 'Profesional', duration: 'Rp 27.000', icon: QrCode },
+            ].map((option) => (
               <button
+                key={option.id}
                 type="button"
-                onClick={handleSimulateExpire}
-                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                title="Uji coba bagaimana tampilan saat masa Free 7 Hari habis dan layar terkunci"
+                onClick={() => setActiveOption(option.id)}
+                className={`rounded-2xl border p-3 text-left ${
+                  activeOption === option.id
+                    ? 'border-indigo-500 bg-indigo-50'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Simulasi Habis 7 Hari (Tes Lock)</span>
+                <option.icon className={`h-4 w-4 ${activeOption === option.id ? 'text-indigo-600' : 'text-slate-400'}`} />
+                <div className="mt-2 text-xs font-black text-slate-900">{option.title}</div>
+                <div className="mt-0.5 text-[10px] font-bold text-slate-500">{option.duration}</div>
               </button>
-              <button
-                type="button"
-                onClick={handleResetTrial}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Reset Free Trial 7 Hari</span>
-              </button>
-            </div>
+            ))}
           </div>
 
-          {/* Perbandingan 2 Paket */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold text-[10px]">
-                  Paket 1 • Free Trial
-                </span>
-                <span className="font-black text-sm text-slate-900">Rp 0 / 7 Hari</span>
-              </div>
-              <ul className="space-y-1 text-[11px] text-slate-600">
-                <li className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Akses penuh seluruh fitur selama 7 hari</span>
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span>Otomatis terkunci penuh setelah 7 hari habis</span>
-                </li>
-              </ul>
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">Status akun</div>
+            <div className="mt-1 text-sm font-black text-slate-900">
+              {locked ? 'Masa aktif telah habis' : `Masih aktif ${remDays} hari`}
             </div>
-
-            <div className="p-4 rounded-2xl border-2 border-indigo-600 bg-indigo-50/40 space-y-2 relative">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-bold text-[10px]">
-                  Paket 2 • Langganan Bulanan
-                </span>
-                <span className="font-black text-base text-indigo-700">
-                  {formatRupiah(MONTHLY_SUBSCRIPTION_PRICE)} <span className="text-[10px] font-normal">/bln</span>
-                </span>
-              </div>
-              <ul className="space-y-1 text-[11px] text-slate-700 font-medium">
-                <li className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>Aktif penuh 30 hari &amp; buka seluruh kunci akses</span>
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>Full Team Connect (Auto-Sync Akun A &amp; B) &amp; Ekspor</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Checkout Pembayaran Rp 27.000 / Bulan */}
-          <div className="p-4 rounded-2xl border border-indigo-200 bg-gradient-to-b from-indigo-50/50 to-white space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 pb-3">
-              <div>
-                <h4 className="font-extrabold text-sm text-slate-900">
-                  Pembayaran Langganan Bulanan (Rp 27.000 / Bulan)
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  Pilih metode pembayaran di bawah untuk mengaktifkan atau memperpanjang masa aktif 30 hari.
-                </p>
-              </div>
-              <div className="text-right">
-                <span className="text-[10px] text-slate-500 block">Total Tagihan Bulanan</span>
-                <span className="text-lg font-black text-indigo-700">Rp 27.000</span>
-              </div>
-            </div>
-
-            {/* Tab Metode Pembayaran */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('qris')}
-                className={`p-2.5 rounded-xl border text-center font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
-                  selectedMethod === 'qris'
-                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <QrCode className="w-4 h-4" />
-                <span>QRIS Instan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('va')}
-                className={`p-2.5 rounded-xl border text-center font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
-                  selectedMethod === 'va'
-                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Building2 className="w-4 h-4" />
-                <span>Virtual Account</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('ewallet')}
-                className={`p-2.5 rounded-xl border text-center font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
-                  selectedMethod === 'ewallet'
-                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Wallet className="w-4 h-4" />
-                <span>GoPay / OVO / DANA</span>
-              </button>
-            </div>
-
-            {/* Detail Instruksi Metode Pembayaran */}
-            {selectedMethod === 'qris' && (
-              <div className="p-4 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row items-center gap-4">
-                <div className="w-28 h-28 rounded-2xl bg-slate-900 p-2.5 flex flex-col items-center justify-center text-white shrink-0 border-2 border-indigo-500 shadow-md">
-                  <QrCode className="w-16 h-16 text-white" />
-                  <span className="text-[9px] font-black tracking-widest uppercase mt-1 text-amber-300">
-                    QRIS Rp 27.000
-                  </span>
-                </div>
-                <div className="space-y-1.5 text-center sm:text-left">
-                  <div className="font-extrabold text-xs text-slate-900">
-                    Scan QRIS dengan Aplikasi M-Banking / E-Wallet Apa Saja
-                  </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
-                    Mendukung BCA Mobile, Livin Mandiri, BRImo, BNI, GoPay, OVO, DANA, dan ShopeePay. Nominal otomatis terisi <strong>Rp 27.000</strong>.
-                  </p>
-                  <div className="text-[10px] font-mono text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg inline-block">
-                    NMID: ID2026BUKTIKERJA27000
-                  </div>
-                </div>
+            {subscription?.expiresAt && (
+              <div className="mt-1 text-[11px] text-slate-500">
+                Berlaku sampai {new Date(subscription.expiresAt).toLocaleString('id-ID')}
               </div>
             )}
+          </div>
 
-            {selectedMethod === 'va' && (
-              <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {['BCA Virtual Account', 'Mandiri Virtual Account', 'BRI Virtual Account', 'BNI Virtual Account'].map(
-                    (bank) => (
-                      <button
-                        key={bank}
-                        type="button"
-                        onClick={() => setSelectedBank(bank)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                          selectedBank === bank
-                            ? 'bg-indigo-50 border-indigo-500 text-indigo-800'
-                            : 'bg-slate-50 border-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {bank}
-                      </button>
-                    )
-                  )}
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+          {activeOption === 'trial_14d' && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <p className="text-xs leading-relaxed text-slate-700">
+                  Trial 14 hari diberikan otomatis satu kali saat pendaftaran akun baru dan tidak dapat diulang.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {activeOption === 'invite_code' && (
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Kode undangan developer</label>
+                <input
+                  value={inviteCode}
+                  onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+                  placeholder="MASUKKAN-KODE"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-3 font-mono text-xs font-bold text-slate-900"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={processing}
+                onClick={redeemInvite}
+                className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-xs font-black text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {processing ? 'Memvalidasi kode...' : 'Gunakan Kode Undangan'}
+              </button>
+            </div>
+          )}
+
+          {activeOption === 'pro_monthly' && (
+            <div className="space-y-3">
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4">
+                <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] text-slate-500 block">{selectedBank}</span>
-                    <span className="text-sm font-black font-mono text-slate-900 tracking-wider">
-                      8801 2700 0202 6889
-                    </span>
+                    <div className="text-xs font-black text-slate-900">Paket Profesional</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">Aktif 30 hari setelah pembayaran Midtrans berhasil</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyPaymentCode('8801270002026889')}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedCode ? 'Tersalin' : 'Salin VA'}</span>
-                  </button>
+                  <div className="text-lg font-black text-indigo-700">Rp 27.000</div>
                 </div>
               </div>
-            )}
-
-            {selectedMethod === 'ewallet' && (
-              <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2">
-                <div className="font-bold text-xs text-slate-900">
-                  Pembayaran Instan E-Wallet (Rp 27.000)
+              {!qrUrl && !qrString && (
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={createQris}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <QrCode className="h-4 w-4" />
+                  {processing ? 'Membuat QRIS Midtrans...' : 'Buat QRIS Midtrans Production'}
+                </button>
+              )}
+              {(qrUrl || qrString) && (
+                <div className="space-y-3 rounded-2xl border border-slate-200 p-4 text-center">
+                  {qrUrl && (
+                    <img src={qrUrl} alt="QRIS Midtrans" className="mx-auto h-56 w-56 rounded-xl border border-slate-200 object-contain" />
+                  )}
+                  {qrString && !qrUrl && (
+                    <div className="break-all rounded-xl bg-slate-100 p-3 font-mono text-[10px] text-slate-700">{qrString}</div>
+                  )}
+                  {orderId && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(orderId)}
+                      className="mx-auto flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-700"
+                    >
+                      {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copied ? 'Order ID tersalin' : `Order ID: ${orderId}`}
+                    </button>
+                  )}
+                  <div className="text-[11px] text-slate-500">
+                    Selesaikan pembayaran melalui aplikasi bank atau e-wallet Anda yang mendukung QRIS.
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-600">
-                  Klik tombol konfirmasi di bawah untuk menyelesaikan pembayaran Rp 27.000 melalui GoPay, OVO, DANA, atau ShopeePay Anda.
-                </p>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={handlePayNow}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
-            >
-              <Zap className="w-4 h-4 text-amber-300" />
-              <span>
-                {isProcessing
-                  ? 'Memverifikasi Pembayaran...'
-                  : 'Bayar & Aktifkan Langganan Rp 27.000 / Bulan (+30 Hari)'}
-              </span>
-            </button>
-          </div>
-
-          {/* Riwayat Tagihan / Invoice */}
-          {subscription.invoiceHistory && subscription.invoiceHistory.length > 0 && (
-            <div className="space-y-2">
-              <h4 className="font-bold text-xs text-slate-700 flex items-center gap-1.5">
-                <Receipt className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Riwayat Pembayaran Langganan</span>
-              </h4>
-              <div className="border border-slate-200 rounded-2xl overflow-hidden">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
-                    <tr>
-                      <th className="py-2 px-3">No. Invoice</th>
-                      <th className="py-2 px-3">Tanggal</th>
-                      <th className="py-2 px-3">Metode</th>
-                      <th className="py-2 px-3">Nominal</th>
-                      <th className="py-2 px-3 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {subscription.invoiceHistory.map((inv) => (
-                      <tr key={inv.id}>
-                        <td className="py-2 px-3 font-mono font-bold text-slate-800">{inv.id}</td>
-                        <td className="py-2 px-3 text-slate-600">
-                          {new Date(inv.date).toLocaleDateString('id-ID')}
-                        </td>
-                        <td className="py-2 px-3 text-slate-600">{inv.method}</td>
-                        <td className="py-2 px-3 font-bold text-slate-900">{formatRupiah(inv.amount)}</td>
-                        <td className="py-2 px-3 text-right">
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-800">
-                            LUNAS
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// 4. LAYAR KUNCI OTOMATIS (PAYWALL GATE) SAAT FREE TRIAL 7 HARI / BULANAN HABIS
-// ============================================================================
-interface SubscriptionPaywallGateProps {
-  currentUser?: UserProfile;
-  user?: UserProfile;
-  subscription: SubscriptionInfo | null;
-  onSubscriptionUpdated?: (updated: SubscriptionInfo) => void;
-  onConfirmPayment?: (paymentMethod: string) => void;
-  onLogout: () => void;
-}
-
-export function SubscriptionPaywallGate({
-  currentUser: propCurrentUser,
-  user: propUser,
-  onSubscriptionUpdated,
-  onConfirmPayment,
-  onLogout,
-}: SubscriptionPaywallGateProps) {
-  const [selectedMethod, setSelectedMethod] = useState<'qris' | 'va' | 'ewallet'>('qris');
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-
-  const currentUser: UserProfile = propCurrentUser || propUser || {
-    id: 'owner-admin',
-    fullName: 'User',
-    phone: '-',
-    email: 'user@buktikerja.id',
-  };
-
-  const handleUnlockWithPayment = () => {
-    setIsProcessing(true);
-    const methodLabel =
-      selectedMethod === 'qris'
-        ? 'QRIS Instan Nasional'
-        : selectedMethod === 'va'
-        ? 'Virtual Account Bank'
-        : 'E-Wallet Instan';
-
-    setTimeout(() => {
-      if (onConfirmPayment) {
-        onConfirmPayment(methodLabel);
-      } else {
-        const updated = db.activateMonthlySubscription(currentUser, methodLabel);
-        if (onSubscriptionUpdated) onSubscriptionUpdated(updated);
-      }
-      setIsProcessing(false);
-    }, 500);
-  };
-
-  return (
-    <div className="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-xl bg-gradient-to-b from-[#0e172a] to-[#070b14] text-white rounded-3xl border border-rose-500/40 shadow-2xl overflow-hidden my-auto">
-        {/* Top Banner Terkunci */}
-        <div className="p-6 bg-gradient-to-r from-rose-600/30 via-indigo-900/40 to-amber-500/20 border-b border-white/10 text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-rose-400 mx-auto shadow-lg">
-            <Lock className="w-7 h-7" />
-          </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-500 text-white">
-            Masa Aktif 7 Hari Habis • Akses Terkunci
-          </span>
-          <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-            Workspace Anda Saat Ini Terkunci
-          </h2>
-          <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-            Masa uji coba gratis 7 hari (atau periode bulanan) untuk akun{' '}
-            <strong className="text-white">{currentUser.fullName}</strong> telah berakhir. Lakukan pembayaran{' '}
-            <strong className="text-amber-300">Rp 27.000 / bulan</strong> untuk membuka kembali seluruh fitur dan data kerja Anda.
-          </p>
-        </div>
-
-        {/* Form Pembayaran Buka Kunci */}
-        <div className="p-6 space-y-5 text-xs">
-          <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                Paket Berlangganan Bulanan
-              </span>
-              <span className="text-base font-black text-white">
-                BuktiKerja Full Workspace + Team Connect
-              </span>
-              <span className="text-[11px] text-emerald-400 block mt-0.5">
-                ✓ Data kalender, presensi, laporan &amp; catatan Anda tetap aman tersimpan
-              </span>
-            </div>
-            <div className="text-right shrink-0">
-              <span className="text-xl font-black text-amber-400">Rp 27.000</span>
-              <span className="text-[10px] text-slate-400 block">/ bulan (30 hari)</span>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-300 block">
-              Pilih Metode Pembayaran Instan:
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('qris')}
-                className={`p-3 rounded-xl border font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  selectedMethod === 'qris'
-                    ? 'bg-amber-400 text-black border-amber-300 shadow-md'
-                    : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
-                }`}
-              >
-                <QrCode className="w-4 h-4" />
-                <span>QRIS Instan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('va')}
-                className={`p-3 rounded-xl border font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  selectedMethod === 'va'
-                    ? 'bg-amber-400 text-black border-amber-300 shadow-md'
-                    : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
-                }`}
-              >
-                <Building2 className="w-4 h-4" />
-                <span>Virtual Account</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('ewallet')}
-                className={`p-3 rounded-xl border font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  selectedMethod === 'ewallet'
-                    ? 'bg-amber-400 text-black border-amber-300 shadow-md'
-                    : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
-                }`}
-              >
-                <Wallet className="w-4 h-4" />
-                <span>GoPay / DANA</span>
-              </button>
-            </div>
-          </div>
-
-          {selectedMethod === 'qris' && (
-            <div className="p-3.5 rounded-2xl bg-black/50 border border-white/10 flex items-center gap-3.5">
-              <div className="w-20 h-20 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0">
-                <QrCode className="w-16 h-16 text-slate-900" />
-              </div>
-              <div className="space-y-1 text-left">
-                <div className="font-bold text-white text-xs">QRIS Nasional — Rp 27.000</div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Scan menggunakan aplikasi perbankan atau e-wallet Anda, lalu klik tombol konfirmasi di bawah untuk membuka kunci secara instan.
-                </p>
-              </div>
+              )}
             </div>
           )}
 
-          {selectedMethod === 'va' && (
-            <div className="p-3.5 rounded-2xl bg-black/50 border border-white/10 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 block">Nomor Virtual Account (BCA / Mandiri / BRI):</span>
-                <span className="font-mono font-black text-sm text-amber-300 tracking-wider">
-                  8801 2700 0202 6889
-                </span>
-              </div>
-              <span className="px-2.5 py-1 rounded bg-white/10 text-white font-bold text-[10px]">
-                Rp 27.000
-              </span>
+          {message && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+              {message}
             </div>
           )}
-
-          {selectedMethod === 'ewallet' && (
-            <div className="p-3.5 rounded-2xl bg-black/50 border border-white/10 text-slate-300 text-[11px]">
-              Pembayaran instan terhubung ke nomor HP akun ({currentUser.phone || 'Aktif'}) sebesar <strong>Rp 27.000</strong>.
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={isProcessing}
-            onClick={handleUnlockWithPayment}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-black font-black text-sm shadow-xl shadow-amber-500/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>
-              {isProcessing
-                ? 'Membuka Kunci Workspace...'
-                : 'Bayar Rp 27.000 & Buka Kunci Workspace Sekarang'}
-            </span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Ingin beralih ke akun lain?</span>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="text-rose-400 hover:text-rose-300 font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar Akun</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>

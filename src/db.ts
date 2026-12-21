@@ -2062,7 +2062,7 @@ export const db = {
     safeStorage.setItem(STORAGE_KEYS.IDEAS, JSON.stringify(list));
   },
 
-  // --- 12. SISTEM LANGGANAN (RP 27.000 / BULAN & FREE TRIAL 7 HARI + LOCK OTOMATIS) ---
+  // --- 12. SISTEM LANGGANAN (TRIAL 14 HARI / INVITE 30 HARI / QRIS 30 HARI) ---
   getAllSubscriptions(): Record<string, SubscriptionInfo> {
     const raw = safeStorage.getItem(STORAGE_KEYS.SUBSCRIPTIONS);
     if (!raw) return {};
@@ -2077,6 +2077,98 @@ export const db = {
     safeStorage.setItem(STORAGE_KEYS.SUBSCRIPTIONS, JSON.stringify(map));
   },
 
+  async fetchRemoteSubscription(userId: string): Promise<SubscriptionInfo | null> {
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from('subscriptions')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) {
+      console.warn('Supabase subscription fetch notice:', error.message);
+      return null;
+    }
+    if (!data) return null;
+
+    const expiresAt = data.expires_at || data.current_period_end;
+    const status =
+      expiresAt && new Date(expiresAt).getTime() <= Date.now()
+        ? 'expired'
+        : (data.status as SubscriptionStatus);
+
+    const remoteSubscription: SubscriptionInfo = {
+      userId: data.user_id,
+      userEmail: data.user_email || '',
+      userName: data.user_name || 'User',
+      plan: data.plan as SubscriptionPlanType,
+      status,
+      trialUsed: Boolean(data.trial_used),
+      inviteCodeUsed: Boolean(data.invite_code_used),
+      pricePerMonth: Number(data.price_per_month) || 27000,
+      startedAt: data.started_at || new Date().toISOString(),
+      expiresAt: expiresAt || new Date().toISOString(),
+      currentPeriodEnd: data.current_period_end || expiresAt || new Date().toISOString(),
+      lastPaymentDate: data.last_payment_date || null,
+      paymentMethod: data.payment_method || null,
+      paymentGatewayId: data.payment_gateway_id || null,
+      invoiceHistory: Array.isArray(data.invoice_history) ? data.invoice_history : [],
+    };
+    const map = this.getAllSubscriptions();
+    map[remoteSubscription.userId] = remoteSubscription;
+    if (remoteSubscription.userEmail) map[remoteSubscription.userEmail] = remoteSubscription;
+    this.saveAllSubscriptions(map);
+    return remoteSubscription;
+  },
+
+  async redeemInviteCode(code: string): Promise<{ success: boolean; message: string; expiresAt?: string }> {
+    if (!supabase) return { success: false, message: 'Supabase belum dikonfigurasi' };
+    const { data, error } = await supabase.rpc('redeem_invite_code', { p_code: code.trim() });
+    if (error) return { success: false, message: error.message };
+    if (!data) return { success: false, message: 'Kode undangan tidak dapat diproses' };
+    return {
+      success: Boolean(data.success),
+      message: String(data.message || ''),
+      expiresAt: data.expires_at ? String(data.expires_at) : undefined,
+    };
+  },
+
+  async createMidtransQris(): Promise<{
+    success: boolean;
+    orderId?: string;
+    transactionId?: string;
+    transactionStatus?: string;
+    qrString?: string;
+    qrUrl?: string;
+    error?: string;
+  }> {
+    if (!supabase) return { success: false, error: 'Supabase belum dikonfigurasi' };
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) return { success: false, error: 'Sesi pengguna tidak ditemukan' };
+
+    try {
+      const response = await fetch('/api/midtrans/create-qris', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      const payload = await response.json();
+      if (!response.ok) return { success: false, error: payload.error || 'Gagal membuat QRIS Midtrans' };
+      return {
+        success: true,
+        orderId: payload.order_id,
+        transactionId: payload.transaction_id,
+        transactionStatus: payload.transaction_status,
+        qrString: payload.qr_string,
+        qrUrl: payload.qr_url,
+      };
+    } catch (error: any) {
+      return { success: false, error: error?.message || 'Gagal menghubungi server Midtrans' };
+    }
+  },
+
   getSubscription(user?: UserProfile | null): SubscriptionInfo {
     const activeUser = user || this.getSavedSession();
     const userId = activeUser?.id || 'owner-local-admin';
@@ -2088,13 +2180,15 @@ export const db = {
 
     if (!sub) {
       const now = new Date();
-      const exp = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const exp = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
       sub = {
         userId,
         userEmail,
         userName,
-        plan: 'free_trial_7d',
+        plan: 'trial_14d',
         status: 'trial_active',
+        trialUsed: true,
+        inviteCodeUsed: false,
         pricePerMonth: 27000,
         startedAt: now.toISOString(),
         expiresAt: exp.toISOString(),
@@ -2107,7 +2201,7 @@ export const db = {
       this.saveAllSubscriptions(map);
     }
 
-    // Evaluasi otomatis apakah masa aktif 7 hari / 30 hari sudah habis
+    // Fallback lokal hanya untuk UI awal. Supabase tetap menjadi sumber kebenaran.
     if (new Date(sub.expiresAt).getTime() <= Date.now()) {
       if (sub.status !== 'expired') {
         sub = { ...sub, status: 'expired' };
@@ -2122,54 +2216,53 @@ export const db = {
 
   initSubscriptionOnSignUp(
     user: UserProfile,
-    chosenPlan: SubscriptionPlanType = 'free_trial_7d',
-    paymentMethod: string = 'QRIS Instan Nasional'
+    _chosenPlan: SubscriptionPlanType = 'trial_14d',
+    _paymentMethod: string = 'Trial 14 Hari'
   ): SubscriptionInfo {
     const map = this.getAllSubscriptions();
-    const now = new Date();
-
-    let sub: SubscriptionInfo;
-    if (chosenPlan === 'pro_monthly') {
-      const exp = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-      const invId = 'INV-' + now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-      sub = {
-        userId: user.id,
-        userEmail: user.email,
-        userName: user.fullName,
-        plan: 'pro_monthly',
-        status: 'active',
-        pricePerMonth: 27000,
-        startedAt: now.toISOString(),
-        expiresAt: exp.toISOString(),
-        lastPaymentDate: now.toISOString(),
-        paymentMethod,
-        invoiceHistory: [
-          {
-            id: invId,
-            date: now.toISOString(),
-            amount: 27000,
-            planLabel: 'Paket Pro Bulanan (30 Hari)',
-            method: paymentMethod,
-            status: 'lunas',
-          },
-        ],
-      };
-    } else {
-      const exp = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-      sub = {
-        userId: user.id,
-        userEmail: user.email,
-        userName: user.fullName,
-        plan: 'free_trial_7d',
-        status: 'trial_active',
-        pricePerMonth: 27000,
-        startedAt: now.toISOString(),
-        expiresAt: exp.toISOString(),
-        lastPaymentDate: null,
-        paymentMethod: null,
-        invoiceHistory: [],
-      };
+    const existing = map[user.id] || (user.email ? map[user.email] : undefined);
+    if (existing) {
+      return existing;
     }
+    const now = new Date();
+    const exp =
+      _chosenPlan === 'trial_14d'
+        ? new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
+        : new Date(now.getTime());
+    const sub: SubscriptionInfo =
+      _chosenPlan === 'trial_14d'
+        ? {
+            userId: user.id,
+            userEmail: user.email,
+            userName: user.fullName,
+            plan: 'trial_14d',
+            status: 'trial_active',
+            trialUsed: true,
+            inviteCodeUsed: false,
+            pricePerMonth: 27000,
+            startedAt: now.toISOString(),
+            expiresAt: exp.toISOString(),
+            currentPeriodEnd: exp.toISOString(),
+            lastPaymentDate: null,
+            paymentMethod: null,
+            invoiceHistory: [],
+          }
+        : {
+            userId: user.id,
+            userEmail: user.email,
+            userName: user.fullName,
+            plan: _chosenPlan,
+            status: 'pending',
+            trialUsed: false,
+            inviteCodeUsed: false,
+            pricePerMonth: 27000,
+            startedAt: now.toISOString(),
+            expiresAt: exp.toISOString(),
+            currentPeriodEnd: exp.toISOString(),
+            lastPaymentDate: null,
+            paymentMethod: _chosenPlan === 'pro_monthly' ? 'Midtrans QRIS' : null,
+            invoiceHistory: [],
+          };
 
     map[user.id] = sub;
     if (user.email) map[user.email] = sub;
@@ -2184,11 +2277,14 @@ export const db = {
             user_name: sub.userName,
             plan: sub.plan,
             status: sub.status,
+            trial_used: Boolean(sub.trialUsed),
+            invite_code_used: false,
             price_per_month: sub.pricePerMonth,
             started_at: sub.startedAt,
             expires_at: sub.expiresAt,
+            current_period_end: sub.currentPeriodEnd,
             last_payment_date: sub.lastPaymentDate || null,
-            payment_method: sub.paymentMethod || 'Free Trial 7 Hari',
+            payment_method: sub.paymentMethod || 'Trial 14 Hari',
             invoice_history: sub.invoiceHistory || [],
             updated_at: new Date().toISOString(),
           },
@@ -2197,92 +2293,6 @@ export const db = {
         .then(() => {});
     }
     return sub;
-  },
-
-  activateMonthlySubscription(
-    user: UserProfile,
-    paymentMethod: string = 'QRIS Instan Nasional'
-  ): SubscriptionInfo {
-    const map = this.getAllSubscriptions();
-    const existing = this.getSubscription(user);
-    const now = new Date();
-    const baseTime =
-      existing.status !== 'expired' && new Date(existing.expiresAt).getTime() > now.getTime()
-        ? new Date(existing.expiresAt).getTime()
-        : now.getTime();
-    const nextExp = new Date(baseTime + 30 * 24 * 60 * 60 * 1000);
-    const invId =
-      'INV-' +
-      now.getFullYear() +
-      String(now.getMonth() + 1).padStart(2, '0') +
-      '-' +
-      Math.random().toString(36).slice(2, 6).toUpperCase();
-
-    const updated: SubscriptionInfo = {
-      ...existing,
-      userId: user.id,
-      userEmail: user.email,
-      userName: user.fullName,
-      plan: 'pro_monthly',
-      status: 'active',
-      pricePerMonth: 27000,
-      expiresAt: nextExp.toISOString(),
-      lastPaymentDate: now.toISOString(),
-      paymentMethod,
-      invoiceHistory: [
-        {
-          id: invId,
-          date: now.toISOString(),
-          amount: 27000,
-          planLabel: 'Perpanjangan Pro Bulanan (30 Hari)',
-          method: paymentMethod,
-          status: 'lunas',
-        },
-        ...(existing.invoiceHistory || []),
-      ],
-    };
-
-    map[user.id] = updated;
-    if (user.email) map[user.email] = updated;
-    this.saveAllSubscriptions(map);
-    if (supabase) {
-      supabase
-        .from('subscriptions')
-        .upsert(
-          {
-            user_id: updated.userId,
-            user_email: updated.userEmail,
-            user_name: updated.userName,
-            plan: updated.plan,
-            status: updated.status,
-            price_per_month: updated.pricePerMonth,
-            started_at: updated.startedAt,
-            expires_at: updated.expiresAt,
-            last_payment_date: updated.lastPaymentDate || null,
-            payment_method: updated.paymentMethod || paymentMethod,
-            invoice_history: updated.invoiceHistory || [],
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id' }
-        )
-        .then(() => {});
-    }
-    return updated;
-  },
-
-  simulateExpireSubscription(user: UserProfile): SubscriptionInfo {
-    const map = this.getAllSubscriptions();
-    const existing = this.getSubscription(user);
-    const pastDate = new Date(Date.now() - 3600 * 1000).toISOString();
-    const expiredSub: SubscriptionInfo = {
-      ...existing,
-      expiresAt: pastDate,
-      status: 'expired',
-    };
-    map[user.id] = expiredSub;
-    if (user.email) map[user.email] = expiredSub;
-    this.saveAllSubscriptions(map);
-    return expiredSub;
   },
 
   // --- 13. FITUR AUTO CONNECT & TEAM CONNECT (MENYATUKAN PROYEK, KALENDER & LAPORAN AKUN A & AKUN B) ---

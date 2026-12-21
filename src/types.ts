@@ -2,8 +2,13 @@ export type EntryStatus = 'belum_mulai' | 'berjalan' | 'tertunda' | 'selesai';
 export type AttendanceType = 'hadir' | 'izin' | 'cuti' | 'sakit';
 export type WorkShiftCategory = 'normal' | 'lembur_awal' | 'lembur_akhir' | 'lembur_penuh';
 
-export type SubscriptionPlanType = 'free_trial_7d' | 'pro_monthly';
-export type SubscriptionStatus = 'trial_active' | 'active' | 'expired';
+export type SubscriptionPlanType = 'trial_14d' | 'invite_code' | 'pro_monthly';
+export type SubscriptionStatus =
+  | 'trial_active'
+  | 'invite_active'
+  | 'active'
+  | 'expired'
+  | 'pending';
 
 export interface SubscriptionInvoice {
   id: string;
@@ -26,6 +31,10 @@ export interface SubscriptionInfo {
   lastPaymentDate?: string | null;
   paymentMethod?: string | null;
   invoiceHistory: SubscriptionInvoice[];
+  trialUsed?: boolean;
+  inviteCodeUsed?: boolean;
+  currentPeriodEnd?: string;
+  paymentGatewayId?: string | null;
 }
 
 export interface TeamConnection {

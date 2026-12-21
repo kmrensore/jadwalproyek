@@ -89,7 +89,6 @@ import {
   SubscriptionPaywallGate,
   SubscriptionStatusBadge,
   isSubscriptionLocked,
-  MONTHLY_SUBSCRIPTION_PRICE,
 } from './SubscriptionModal';
 import { PROJECT_COLORS, DEFAULT_WORK_POLICY } from './types';
 import type { SubscriptionInfo, TeamConnection, WorkEvidenceWorkspaceProfile, WorkEvidenceField } from './types';
@@ -1654,7 +1653,7 @@ export default function App() {
 
   const [popupCustomDateInput, setPopupCustomDateInput] = useState<Record<string, string>>({});
 
-  // State Langganan Bulanan (Rp 27.000/bln & Free Trial 7 Hari)
+  // State Langganan: Trial 14 Hari, Invite 30 Hari, atau QRIS Profesional 30 Hari
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState<boolean>(false);
 
@@ -3570,6 +3569,13 @@ export default function App() {
     if (db.getSubscription) {
       const sub = db.getSubscription(currentUser);
       setSubscription(sub);
+      if ((db as any).fetchRemoteSubscription) {
+        void (db as any).fetchRemoteSubscription(currentUser.id).then((remoteSub: SubscriptionInfo | null) => {
+          if (remoteSub) {
+            setSubscription(remoteSub);
+          }
+        });
+      }
     }
     if (db.getTeamConnections) {
       const conns = db.getTeamConnections(currentUser.id);
@@ -3579,22 +3585,6 @@ export default function App() {
       setWorkEvidenceProfile((db as any).getWorkEvidenceProfile(currentUser.id));
     }
   }, [currentUser]);
-
-  const handleConfirmSubscriptionPayment = (paymentMethod: string) => {
-    if (!currentUser || !db.activateMonthlySubscription) return;
-    const updated = db.activateMonthlySubscription(currentUser, paymentMethod);
-    setSubscription(updated);
-    setIsSubscriptionModalOpen(false);
-    showToast(`Pembayaran Rp ${MONTHLY_SUBSCRIPTION_PRICE.toLocaleString('id-ID')} via ${paymentMethod} berhasil! Paket Pro Bulanan aktif.`);
-  };
-
-  const handleSimulateExpireSubscription = () => {
-    if (!currentUser || !db.simulateExpireSubscription) return;
-    const expired = db.simulateExpireSubscription(currentUser);
-    setSubscription(expired);
-    setIsSubscriptionModalOpen(false);
-    showToast('Simulasi masa aktif 7 hari habis diaktifkan. Workspace kini terkunci.');
-  };
 
   const handleConnectPartnerByOwnerId = (
     e?: React.FormEvent,
@@ -7288,7 +7278,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 <span>Langganan (Rp 27rb/bln)</span>
               </div>
               <span className="text-[10px] font-black text-indigo-700">
-                {subscription?.plan === 'pro_monthly' ? 'PRO' : 'TRIAL'}
+                {subscription?.plan === 'pro_monthly'
+                  ? 'PRO'
+                  : subscription?.plan === 'invite_code'
+                    ? 'UNDANGAN'
+                    : 'TRIAL'}
               </span>
             </button>
           </div>
@@ -17674,7 +17668,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </div>
       )}
 
-      {/* MODAL LANGGANAN & PEMBAYARAN BULANAN (Rp 27.000/BULAN & FREE TRIAL 7 HARI) */}
+      {/* MODAL LANGGANAN: TRIAL 14 HARI, INVITE 30 HARI, ATAU QRIS PROFESIONAL 30 HARI */}
       <SubscriptionModal
         isOpen={isSubscriptionModalOpen}
         onClose={() => setIsSubscriptionModalOpen(false)}
@@ -17682,18 +17676,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         user={currentUser}
         subscription={subscription}
         onSubscriptionUpdated={(updated) => setSubscription(updated)}
-        onConfirmPayment={handleConfirmSubscriptionPayment}
-        onSimulateExpire={handleSimulateExpireSubscription}
       />
 
-      {/* PAYWALL PENGUNCIAN OTOMATIS SAAT MASA TRIAL 7 HARI / LANGGANAN HABIS */}
+      {/* PAYWALL OTOMATIS SAAT MASA AKTIF BERAKHIR */}
       {isSubscriptionLocked(subscription) && (
         <SubscriptionPaywallGate
           currentUser={currentUser}
           user={currentUser}
           subscription={subscription}
           onSubscriptionUpdated={(updated) => setSubscription(updated)}
-          onConfirmPayment={handleConfirmSubscriptionPayment}
           onLogout={handleLogout}
         />
       )}
