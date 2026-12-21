@@ -22,8 +22,9 @@ import type {
 } from './types';
 import { db } from './db';
 
-export const MONTHLY_SUBSCRIPTION_PRICE = 27000;
-export const FREE_TRIAL_DAYS = 14;
+export const MONTHLY_SUBSCRIPTION_PRICE = 32000;
+export const FREE_TRIAL_DAYS = 7;
+export const INVITE_CODE_DAYS = 28;
 
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
@@ -75,20 +76,20 @@ export function SubscriptionPlanSelector({
   }> = [
     {
       id: 'trial_14d',
-      label: 'Trial 14 Hari',
+      label: 'Trial 7 Hari',
       price: 'Gratis',
       description: 'Satu kali untuk akun baru dan tidak dapat diulang.',
     },
     {
       id: 'invite_code',
       label: 'Kode Undangan',
-      price: '30 Hari',
+      price: '28 Hari',
       description: 'Gunakan kode undangan developer hanya satu kali seumur hidup.',
     },
     {
       id: 'pro_monthly',
       label: 'Profesional',
-      price: 'Rp 27.000 / 30 Hari',
+      price: 'Rp 32.000 / 30 Hari',
       description: 'Pembayaran resmi Midtrans Production menggunakan QRIS.',
     },
   ];
@@ -156,7 +157,7 @@ export function SubscriptionPlanSelector({
             }`}
           >
             <QrCode className="h-4 w-4" />
-            QRIS Rp 27.000
+            QRIS Rp 32.000
           </button>
         </div>
       )}
@@ -184,6 +185,7 @@ export function SubscriptionPaywallGate({
   const [message, setMessage] = useState('');
   const [qrUrl, setQrUrl] = useState('');
   const [qrString, setQrString] = useState('');
+  const [orderId, setOrderId] = useState('');
 
   const currentUser: UserProfile = propCurrentUser || propUser || {
     id: 'owner-admin',
@@ -191,6 +193,20 @@ export function SubscriptionPaywallGate({
     phone: '-',
     email: 'user@buktikerja.id',
   };
+
+  useEffect(() => {
+    if (!orderId) return;
+    const interval = window.setInterval(async () => {
+      const remote = await (db as any).fetchRemoteSubscription?.(currentUser.id);
+      if (remote && remote.status === 'active') {
+        onSubscriptionUpdated?.(remote);
+        setMessage('Pembayaran terverifikasi. Paket Profesional aktif 30 hari.');
+        setProcessing(false);
+        window.clearInterval(interval);
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [orderId, currentUser.id, onSubscriptionUpdated]);
 
   const redeem = async () => {
     if (!inviteCode.trim()) {
@@ -210,6 +226,7 @@ export function SubscriptionPaywallGate({
   const createQris = async () => {
     setProcessing(true);
     setMessage('');
+    setOrderId('');
     const result = await (db as any).createMidtransQris();
     setProcessing(false);
     if (!result.success) {
@@ -218,6 +235,7 @@ export function SubscriptionPaywallGate({
     }
     setQrUrl(result.qrUrl || '');
     setQrString(result.qrString || '');
+    setOrderId(result.orderId || '');
   };
 
   return (
@@ -246,7 +264,7 @@ export function SubscriptionPaywallGate({
             >
               <KeyRound className="h-4 w-4 text-emerald-300" />
               <div className="mt-2 text-xs font-black">Kode Undangan</div>
-              <div className="text-[10px] text-slate-400">Aktif 30 hari sekali</div>
+              <div className="text-[10px] text-slate-400">Aktif 28 hari sekali</div>
             </button>
             <button
               type="button"
@@ -259,7 +277,7 @@ export function SubscriptionPaywallGate({
             >
               <QrCode className="h-4 w-4 text-amber-300" />
               <div className="mt-2 text-xs font-black">Profesional</div>
-              <div className="text-[10px] text-slate-400">Rp 27.000 / 30 hari</div>
+              <div className="text-[10px] text-slate-400">Rp 32.000 / 30 hari</div>
             </button>
           </div>
 
@@ -290,7 +308,7 @@ export function SubscriptionPaywallGate({
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 text-xs font-black text-slate-950 disabled:opacity-50"
                 >
                   <QrCode className="h-4 w-4" />
-                  {processing ? 'Membuat QRIS...' : 'Bayar Rp 27.000 via QRIS Midtrans'}
+                  {processing ? 'Membuat QRIS...' : 'Bayar Rp 32.000 via QRIS Midtrans'}
                 </button>
               )}
               {(qrUrl || qrString) && (
@@ -496,9 +514,9 @@ export function SubscriptionModal({
         <div className="space-y-4 p-5">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {[
-              { id: 'trial_14d' as const, title: 'Trial', duration: '14 Hari', icon: Clock },
-              { id: 'invite_code' as const, title: 'Undangan', duration: '30 Hari', icon: KeyRound },
-              { id: 'pro_monthly' as const, title: 'Profesional', duration: 'Rp 27.000', icon: QrCode },
+              { id: 'trial_14d' as const, title: 'Trial', duration: '7 Hari', icon: Clock },
+              { id: 'invite_code' as const, title: 'Undangan', duration: '28 Hari', icon: KeyRound },
+              { id: 'pro_monthly' as const, title: 'Profesional', duration: 'Rp 32.000', icon: QrCode },
             ].map((option) => (
               <button
                 key={option.id}
@@ -534,7 +552,7 @@ export function SubscriptionModal({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <p className="text-xs leading-relaxed text-slate-700">
-                  Trial 14 hari diberikan otomatis satu kali saat pendaftaran akun baru dan tidak dapat diulang.
+                  Trial 7 hari diberikan otomatis satu kali saat pendaftaran akun baru dan tidak dapat diulang.
                 </p>
               </div>
             </div>
@@ -570,7 +588,7 @@ export function SubscriptionModal({
                     <div className="text-xs font-black text-slate-900">Paket Profesional</div>
                     <div className="mt-0.5 text-[11px] text-slate-500">Aktif 30 hari setelah pembayaran Midtrans berhasil</div>
                   </div>
-                  <div className="text-lg font-black text-indigo-700">Rp 27.000</div>
+                  <div className="text-lg font-black text-indigo-700">Rp 32.000</div>
                 </div>
               </div>
               {!qrUrl && !qrString && (

@@ -297,7 +297,7 @@ on storage.objects for delete
 using (bucket_id = 'work-evidence');
 
 -- ============================================================================
--- SISTEM LANGGANAN 14 HARI / INVITE CODE 30 HARI / PROFESIONAL QRIS 30 HARI
+-- SISTEM LANGGANAN 7 HARI / INVITE CODE 28 HARI / PROFESIONAL QRIS 30 HARI
 -- ============================================================================
 
 create table if not exists public.subscriptions (
@@ -308,7 +308,7 @@ create table if not exists public.subscriptions (
   status text not null default 'trial_active',
   trial_used boolean not null default false,
   invite_code_used boolean not null default false,
-  price_per_month integer not null default 27000,
+  price_per_month integer not null default 32000,
   started_at timestamptz,
   expires_at timestamptz,
   current_period_end timestamptz,
@@ -362,7 +362,7 @@ alter table public.subscriptions add column if not exists plan text not null def
 alter table public.subscriptions add column if not exists status text not null default 'trial_active';
 alter table public.subscriptions add column if not exists trial_used boolean not null default false;
 alter table public.subscriptions add column if not exists invite_code_used boolean not null default false;
-alter table public.subscriptions add column if not exists price_per_month integer not null default 27000;
+alter table public.subscriptions add column if not exists price_per_month integer not null default 32000;
 alter table public.subscriptions add column if not exists started_at timestamptz;
 alter table public.subscriptions add column if not exists expires_at timestamptz;
 alter table public.subscriptions add column if not exists current_period_end timestamptz;
@@ -462,7 +462,7 @@ create table if not exists public.invite_codes (
   is_used boolean not null default false,
   used_by text,
   used_at timestamptz,
-  duration_days integer not null default 30,
+  duration_days integer not null default 28,
   created_at timestamptz not null default now()
 );
 
@@ -485,7 +485,7 @@ $$;
 alter table public.invite_codes add column if not exists is_used boolean not null default false;
 alter table public.invite_codes add column if not exists used_by text;
 alter table public.invite_codes add column if not exists used_at timestamptz;
-alter table public.invite_codes add column if not exists duration_days integer not null default 30;
+alter table public.invite_codes add column if not exists duration_days integer not null default 28;
 
 create table if not exists public.payment_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -579,8 +579,64 @@ set search_path = public
 as $$
 declare
   start_time timestamptz := now();
-  end_time timestamptz := now() + interval '14 days';
+  end_time timestamptz := now() + interval '7 days';
+  invite_code_value text := upper(btrim(coalesce(new.raw_user_meta_data->>'invite_code', '')));
+  v_invite_code public.invite_codes%rowtype;
 begin
+  if invite_code_value <> '' then
+    select * into v_invite_code
+    from public.invite_codes
+    where upper(code) = invite_code_value
+    for update;
+
+    if not found then
+      raise exception 'Kode undangan tidak ditemukan';
+    end if;
+    if v_invite_code.is_used then
+      raise exception 'Kode undangan sudah pernah digunakan';
+    end if;
+
+    end_time := start_time + interval '28 days';
+    update public.invite_codes
+    set is_used = true,
+        used_by = new.id::text,
+        used_at = start_time
+    where id = v_invite_code.id;
+
+    insert into public.subscriptions (
+      user_id,
+      user_email,
+      user_name,
+      plan,
+      status,
+      trial_used,
+      invite_code_used,
+      price_per_month,
+      started_at,
+      expires_at,
+      current_period_end,
+      payment_method,
+      invoice_history
+    )
+    values (
+      new.id::text,
+      coalesce(new.email, ''),
+      coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1)),
+      'invite_code',
+      'invite_active',
+      false,
+      true,
+      32000,
+      start_time,
+      end_time,
+      end_time,
+      'Invite Code',
+      '[]'::jsonb
+    )
+    on conflict (user_id) do nothing;
+    return new;
+  end if;
+
   insert into public.subscriptions (
     user_id,
     user_email,
@@ -603,7 +659,7 @@ begin
     'trial_active',
     true,
     false,
-    27000,
+    32000,
     start_time,
     end_time,
     end_time,
@@ -711,7 +767,7 @@ begin
     )
     values (
       v_user_id, 'trial_14d', 'trial_active', false, false,
-      now(), now() + interval '14 days', now() + interval '14 days'
+      now(), now() + interval '7 days', now() + interval '7 days'
     )
     returning * into v_subscription;
   end if;
@@ -733,7 +789,7 @@ begin
     return jsonb_build_object('success', false, 'message', 'Kode undangan sudah pernah digunakan.');
   end if;
 
-  v_end := now() + make_interval(days => greatest(v_code.duration_days, 1));
+  v_end := now() + interval '28 days';
 
   update public.invite_codes
   set is_used = true,
@@ -756,11 +812,42 @@ begin
     'success', true,
     'message', 'Kode undangan berhasil digunakan.',
     'expires_at', v_end,
-    'duration_days', v_code.duration_days
+    'duration_days', 28
   );
 end;
 $$;
 
+create or replace function public.validate_invite_code(p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_code public.invite_codes%rowtype;
+begin
+  select * into v_code
+  from public.invite_codes
+  where upper(code) = upper(btrim(p_code))
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('success', false, 'message', 'Kode undangan tidak ditemukan.');
+  end if;
+
+  if v_code.is_used then
+    return jsonb_build_object('success', false, 'message', 'Kode undangan sudah pernah digunakan.');
+  end if;
+
+  return jsonb_build_object(
+    'success', true,
+    'message', 'Kode undangan valid.',
+    'duration_days', 28
+  );
+end;
+$$;
+
+grant execute on function public.validate_invite_code(text) to anon, authenticated;
 grant execute on function public.redeem_invite_code(text) to authenticated;
 grant execute on function public.get_my_subscription() to authenticated;
 

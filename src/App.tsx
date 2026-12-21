@@ -1653,7 +1653,7 @@ export default function App() {
 
   const [popupCustomDateInput, setPopupCustomDateInput] = useState<Record<string, string>>({});
 
-  // State Langganan: Trial 14 Hari, Invite 30 Hari, atau QRIS Profesional 30 Hari
+  // State Langganan: Trial 7 Hari, Invite 28 Hari, atau QRIS Profesional 30 Hari
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState<boolean>(false);
 
@@ -17670,7 +17670,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </div>
       )}
 
-      {/* MODAL LANGGANAN: TRIAL 14 HARI, INVITE 30 HARI, ATAU QRIS PROFESIONAL 30 HARI */}
+      {/* MODAL LANGGANAN: TRIAL 7 HARI, INVITE 28 HARI, ATAU QRIS PROFESIONAL 30 HARI */}
       <SubscriptionModal
         isOpen={isSubscriptionModalOpen}
         onClose={() => setIsSubscriptionModalOpen(false)}

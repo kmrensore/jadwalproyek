@@ -25,7 +25,7 @@ export interface SubscriptionInfo {
   userName: string;
   plan: SubscriptionPlanType;
   status: SubscriptionStatus;
-  pricePerMonth: number; // 27000
+  pricePerMonth: number; // 32000
   startedAt: string;
   expiresAt: string;
   lastPaymentDate?: string | null;

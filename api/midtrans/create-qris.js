@@ -40,7 +40,7 @@ export default async function handler(req, res) {
   const user = authData.user;
   const userId = user.id;
   const orderId = `BK-${Date.now()}-${userId.slice(0, 8)}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-  const grossAmount = 27000;
+  const grossAmount = 32000;
 
   const midtransResponse = await fetch('https://api.midtrans.com/v2/charge', {
     method: 'POST',

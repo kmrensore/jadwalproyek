@@ -101,7 +101,7 @@ export default async function handler(req, res) {
         user_id: transaction.user_id,
         plan: 'pro_monthly',
         status: 'active',
-        price_per_month: 27000,
+        price_per_month: 32000,
         started_at: now.toISOString(),
         expires_at: expiresAt.toISOString(),
         current_period_end: expiresAt.toISOString(),

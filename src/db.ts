@@ -353,6 +353,7 @@ export const db = {
     phone: string;
     email: string;
     password: string;
+    inviteCode?: string;
   }): Promise<{ user?: UserProfile; error?: string }> {
     const cleanEmail = payload.email.trim().toLowerCase();
     const cleanName = payload.fullName.trim();
@@ -363,7 +364,11 @@ export const db = {
         email: cleanEmail,
         password: payload.password,
         options: {
-          data: { full_name: cleanName, phone: cleanPhone },
+          data: {
+            full_name: cleanName,
+            phone: cleanPhone,
+            invite_code: payload.inviteCode?.trim().toUpperCase() || null,
+          },
         },
       });
 
@@ -2062,7 +2067,7 @@ export const db = {
     safeStorage.setItem(STORAGE_KEYS.IDEAS, JSON.stringify(list));
   },
 
-  // --- 12. SISTEM LANGGANAN (TRIAL 14 HARI / INVITE 30 HARI / QRIS 30 HARI) ---
+  // --- 12. SISTEM LANGGANAN (TRIAL 7 HARI / INVITE 28 HARI / QRIS 30 HARI) ---
   getAllSubscriptions(): Record<string, SubscriptionInfo> {
     const raw = safeStorage.getItem(STORAGE_KEYS.SUBSCRIPTIONS);
     if (!raw) return {};
@@ -2104,7 +2109,7 @@ export const db = {
       status,
       trialUsed: Boolean(data.trial_used),
       inviteCodeUsed: Boolean(data.invite_code_used),
-      pricePerMonth: Number(data.price_per_month) || 27000,
+      pricePerMonth: Number(data.price_per_month) || 32000,
       startedAt: data.started_at || new Date().toISOString(),
       expiresAt: expiresAt || new Date().toISOString(),
       currentPeriodEnd: data.current_period_end || expiresAt || new Date().toISOString(),
@@ -2129,6 +2134,17 @@ export const db = {
       success: Boolean(data.success),
       message: String(data.message || ''),
       expiresAt: data.expires_at ? String(data.expires_at) : undefined,
+    };
+  },
+
+  async validateInviteCode(code: string): Promise<{ success: boolean; message: string }> {
+    if (!supabase) return { success: false, message: 'Supabase belum dikonfigurasi' };
+    const { data, error } = await supabase.rpc('validate_invite_code', { p_code: code.trim() });
+    if (error) return { success: false, message: error.message };
+    if (!data) return { success: false, message: 'Kode undangan tidak dapat diproses' };
+    return {
+      success: Boolean(data.success),
+      message: String(data.message || ''),
     };
   },
 
@@ -2180,7 +2196,7 @@ export const db = {
 
     if (!sub) {
       const now = new Date();
-      const exp = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+      const exp = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
       sub = {
         userId,
         userEmail,
@@ -2189,7 +2205,7 @@ export const db = {
         status: 'trial_active',
         trialUsed: true,
         inviteCodeUsed: false,
-        pricePerMonth: 27000,
+        pricePerMonth: 32000,
         startedAt: now.toISOString(),
         expiresAt: exp.toISOString(),
         lastPaymentDate: null,
@@ -2217,7 +2233,7 @@ export const db = {
   initSubscriptionOnSignUp(
     user: UserProfile,
     _chosenPlan: SubscriptionPlanType = 'trial_14d',
-    _paymentMethod: string = 'Trial 14 Hari'
+    _paymentMethod: string = 'Trial 7 Hari'
   ): SubscriptionInfo {
     const map = this.getAllSubscriptions();
     const existing = map[user.id] || (user.email ? map[user.email] : undefined);
@@ -2227,8 +2243,10 @@ export const db = {
     const now = new Date();
     const exp =
       _chosenPlan === 'trial_14d'
-        ? new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
-        : new Date(now.getTime());
+        ? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+        : _chosenPlan === 'invite_code'
+          ? new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000)
+          : new Date(now.getTime());
     const sub: SubscriptionInfo =
       _chosenPlan === 'trial_14d'
         ? {
@@ -2239,7 +2257,7 @@ export const db = {
             status: 'trial_active',
             trialUsed: true,
             inviteCodeUsed: false,
-            pricePerMonth: 27000,
+            pricePerMonth: 32000,
             startedAt: now.toISOString(),
             expiresAt: exp.toISOString(),
             currentPeriodEnd: exp.toISOString(),
@@ -2255,7 +2273,7 @@ export const db = {
             status: 'pending',
             trialUsed: false,
             inviteCodeUsed: false,
-            pricePerMonth: 27000,
+            pricePerMonth: 32000,
             startedAt: now.toISOString(),
             expiresAt: exp.toISOString(),
             currentPeriodEnd: exp.toISOString(),
@@ -2284,7 +2302,7 @@ export const db = {
             expires_at: sub.expiresAt,
             current_period_end: sub.currentPeriodEnd,
             last_payment_date: sub.lastPaymentDate || null,
-            payment_method: sub.paymentMethod || 'Trial 14 Hari',
+            payment_method: sub.paymentMethod || 'Trial 7 Hari',
             invoice_history: sub.invoiceHistory || [],
             updated_at: new Date().toISOString(),
           },

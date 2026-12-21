@@ -33,7 +33,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { UserProfile, SubscriptionPlanType } from './types';
-import { db } from './db';
+import { db, isSupabaseConfigured } from './db';
 import { SubscriptionPlanSelector, MONTHLY_SUBSCRIPTION_PRICE, FREE_TRIAL_DAYS } from './SubscriptionModal';
 
 interface AuthPageProps {
@@ -97,6 +97,24 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
           setIsLoading(false);
           return;
         }
+        if (selectedPlan === 'invite_code') {
+          if (!inviteCode.trim()) {
+            setErrorMessage('Masukkan kode undangan sebelum mendaftar.');
+            setIsLoading(false);
+            return;
+          }
+          if (!isSupabaseConfigured) {
+            setErrorMessage('Kode undangan memerlukan koneksi ke server. Konfigurasi Supabase belum tersedia.');
+            setIsLoading(false);
+            return;
+          }
+          const inviteValidation = await (db as any).validateInviteCode?.(inviteCode.trim());
+          if (!inviteValidation?.success) {
+            setErrorMessage(inviteValidation?.message || 'Kode undangan tidak valid.');
+            setIsLoading(false);
+            return;
+          }
+        }
 
         if (db.signUp) {
           const res = await db.signUp({
@@ -104,6 +122,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
             phone: cleanPhone || '-',
             email: cleanEmail,
             password: cleanPassword,
+            inviteCode: selectedPlan === 'invite_code' ? inviteCode.trim() : undefined,
           });
 
           if (res.error) {
@@ -113,11 +132,8 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
           }
 
           if (res.user) {
-            if (db.initSubscriptionOnSignUp) {
+            if (selectedPlan !== 'invite_code' && db.initSubscriptionOnSignUp) {
               db.initSubscriptionOnSignUp(res.user, selectedPlan, selectedPaymentMethod);
-            }
-            if (selectedPlan === 'invite_code' && inviteCode.trim() && (db as any).redeemInviteCode) {
-              await (db as any).redeemInviteCode(inviteCode.trim());
             }
             onAuthSuccess(res.user);
             return;
