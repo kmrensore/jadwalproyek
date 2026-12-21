@@ -1,5 +1,5 @@
 // ============================================================================
-// JADWALPRO SERVICE WORKER (Background Notification & PWA Support)
+// BUKTIKERJA SERVICE WORKER (Background Notification & PWA Support)
 // ============================================================================
 
 self.addEventListener('install', (event) => {
@@ -30,7 +30,7 @@ self.addEventListener('notificationclick', (event) => {
 // Event Web Push: Tampilkan notifikasi pop-up bahkan saat tab ditutup
 self.addEventListener('push', (event) => {
   let data = {
-    title: '⏰ Pengingat JadwalPro',
+    title: '⏰ Pengingat BuktiKerja',
     body: 'Ada jadwal kegiatan yang perlu Anda perhatikan sekarang.',
   };
 
@@ -48,7 +48,7 @@ self.addEventListener('push', (event) => {
       icon: '/favicon.ico',
       badge: '/favicon.ico',
       vibrate: [200, 100, 200, 100, 400],
-      tag: 'jadwalpro-reminder',
+      tag: 'buktikerja-reminder',
       renotify: true,
     })
   );

@@ -226,6 +226,47 @@ create table if not exists public.work_appraisals (
   created_at timestamptz not null default now()
 );
 
+-- Kolom sinkronisasi Bukti Kerja & hubungan ke proyek
+alter table public.work_appraisals add column if not exists project_id text;
+alter table public.work_appraisals add column if not exists evidence_file_url text;
+alter table public.work_appraisals add column if not exists evidence_file_name text;
+create index if not exists idx_work_appraisals_project on public.work_appraisals (project_id);
+
+-- Bucket penyimpanan foto/screenshot Bukti Kerja
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'work-evidence',
+  'work-evidence',
+  true,
+  10485760,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Allow public read work evidence" on storage.objects;
+create policy "Allow public read work evidence"
+on storage.objects for select
+using (bucket_id = 'work-evidence');
+
+drop policy if exists "Allow public upload work evidence" on storage.objects;
+create policy "Allow public upload work evidence"
+on storage.objects for insert
+with check (bucket_id = 'work-evidence');
+
+drop policy if exists "Allow public update work evidence" on storage.objects;
+create policy "Allow public update work evidence"
+on storage.objects for update
+using (bucket_id = 'work-evidence')
+with check (bucket_id = 'work-evidence');
+
+drop policy if exists "Allow public delete work evidence" on storage.objects;
+create policy "Allow public delete work evidence"
+on storage.objects for delete
+using (bucket_id = 'work-evidence');
+
 -- ----------------------------------------------------------------------------
 -- 9. INDEX UNTUK PERFORMA QUERY
 -- ----------------------------------------------------------------------------

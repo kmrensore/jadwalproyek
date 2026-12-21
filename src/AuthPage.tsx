@@ -214,7 +214,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
             </div>
             <div className="flex items-center gap-1.5 cursor-pointer">
               <span className="text-base font-semibold tracking-tight text-white font-sans">
-                JadwalPro
+                BuktiKerja
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-white/50" />
             </div>
@@ -2017,7 +2017,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                 Evaluasi Kinerja Otomatis AI &amp; Pusat Ekspor Laporan
               </h2>
               <p className="text-sm sm:text-base text-blue-100/80 leading-relaxed font-normal">
-                Audit kinerja otomatis berbasis kecerdasan buatan Gemini JadwalPro serta fasilitas ekspor dokumen eksekutif multi-format (PDF, Excel XLSX, PPTX).
+                Audit kinerja otomatis berbasis kecerdasan buatan Gemini BuktiKerja serta fasilitas ekspor dokumen eksekutif multi-format (PDF, Excel XLSX, PPTX).
               </p>
             </div>
 
@@ -2037,7 +2037,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                   Simulasi Dialog Evaluasi AI Kinerja 1 Tahun
                 </span>
                 <span className="px-3 py-1 rounded-full text-xs font-black bg-[#bf5af2]/20 text-[#bf5af2] border border-[#bf5af2]/40">
-                  Gemini JadwalPro
+                  Gemini BuktiKerja
                 </span>
               </div>
 
@@ -2115,7 +2115,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
             <div className="w-6 h-6 rounded-lg bg-[#0071e3] flex items-center justify-center text-white">
               <Calendar className="w-3.5 h-3.5" />
             </div>
-            <span className="font-semibold text-white">JadwalPro &bull; Workspace Kinerja Terpadu 2026</span>
+            <span className="font-semibold text-white">BuktiKerja &bull; Workspace Kinerja Terpadu 2026</span>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6">
@@ -2127,7 +2127,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
           </div>
 
           <div>
-            &copy; {new Date().getFullYear()} JadwalPro. Dilindungi Hak Cipta.
+            &copy; {new Date().getFullYear()} BuktiKerja. Dilindungi Hak Cipta.
           </div>
         </div>
       </footer>
@@ -2151,7 +2151,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                 <Calendar className="w-6 h-6" />
               </div>
               <h3 className="text-xl font-bold text-white">
-                {isSignUp ? 'Daftar Akun Baru' : 'Masuk ke JadwalPro'}
+                {isSignUp ? 'Daftar Akun Baru' : 'Masuk ke BuktiKerja'}
               </h3>
               <p className="text-xs text-white/60">
                 {isSignUp

@@ -36,6 +36,8 @@ export interface AttendanceRecord {
 
 export interface VoiceMemoRecord {
   id: string;
+  ownerId?: string;
+  ownerName?: string;
   title: string;
   transcript: string;
   summary: string;
@@ -53,6 +55,9 @@ export interface WorkAppraisalRecord {
   id: string;
   ownerId: string;
   ownerName: string;
+  projectId?: string | null;
+  evidenceFileUrl?: string;
+  evidenceFileName?: string;
   jobRole: string;
   jobRoleLabel: string;
   division: string;
@@ -548,6 +553,9 @@ export const db = {
     projects: Project[];
     entries: ScheduleEntry[];
     attendance: AttendanceRecord[];
+    teamConnections: TeamConnection[];
+    voiceMemos: VoiceMemoRecord[];
+    workAppraisals: WorkAppraisalRecord[];
   } | null> {
     if (!supabase) return null;
     try {
@@ -574,6 +582,18 @@ export const db = {
         )
         .order('entry_date', { ascending: false });
 
+      const voiceQuery = supabase
+        .from('voice_memos')
+        .select('*')
+        .eq('owner_id', currentUserId)
+        .order('created_at', { ascending: false });
+
+      const appraisalQuery = supabase
+        .from('work_appraisals')
+        .select('*')
+        .eq('owner_id', currentUserId)
+        .order('created_at', { ascending: false });
+
       // PENTING: Gunakan select('*') agar aman dari error kolom jika skema Supabase belum di-migrate
       projQuery = supabase.from('projects').select('*').order('created_at', { ascending: true });
       entQuery = supabase.from('schedule_entries').select('*').order('entry_date', { ascending: true });
@@ -583,10 +603,12 @@ export const db = {
         { data: projData, error: projErr },
         { data: entData, error: entErr },
         { data: attData, error: attErr },
-      ] = await Promise.all([projQuery, entQuery, attQuery]);
+        { data: voiceData, error: voiceErr },
+        { data: appraisalData, error: appraisalErr },
+      ] = await Promise.all([projQuery, entQuery, attQuery, voiceQuery, appraisalQuery]);
 
-      if (projErr || entErr) {
-        console.warn('Supabase fetch notice:', projErr || entErr || attErr);
+      if (projErr || entErr || attErr || voiceErr || appraisalErr) {
+        console.warn('Supabase fetch notice:', projErr || entErr || attErr || voiceErr || appraisalErr);
       }
 
       const remoteProjects = ((projData as any[]) || []).map((row) => ({
@@ -723,11 +745,125 @@ export const db = {
       remoteAttendance.forEach((a) => attendanceMap.set(a.id, a));
       const mergedAttendance = Array.from(attendanceMap.values());
 
+      const remoteVoiceMemos = ((voiceData as any[]) || []).map((row) => ({
+        id: row.id,
+        ownerId: row.owner_id || currentUserId,
+        ownerName: row.owner_name || 'User',
+        title: row.title || 'Catatan Suara',
+        transcript: row.transcript || '',
+        summary: row.summary || '',
+        keyPoints: Array.isArray(row.key_points) ? row.key_points : [],
+        actionItems: Array.isArray(row.action_items) ? row.action_items : [],
+        category: row.category || 'Umum',
+        riskMitigation: Array.isArray(row.risk_mitigation) ? row.risk_mitigation : [],
+        operationalContext: row.operational_context || undefined,
+        audioUrl: row.audio_url || undefined,
+        durationSeconds: Number(row.duration_seconds) || 0,
+        createdAt: row.created_at || new Date().toISOString(),
+      })) as VoiceMemoRecord[];
+
+      const voiceMemoMap = new Map<string, VoiceMemoRecord>();
+      this.getVoiceMemos().forEach((memo) => voiceMemoMap.set(memo.id, memo));
+      remoteVoiceMemos.forEach((memo) => {
+        const local = voiceMemoMap.get(memo.id);
+        voiceMemoMap.set(memo.id, local?.createdAt && local.createdAt > memo.createdAt ? local : memo);
+      });
+      const mergedVoiceMemos = Array.from(voiceMemoMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      safeStorage.setItem(STORAGE_KEYS.VOICE_MEMOS, JSON.stringify(mergedVoiceMemos));
+
+      const remoteWorkAppraisals = ((appraisalData as any[]) || []).map((row) => ({
+        id: row.id,
+        ownerId: row.owner_id || currentUserId,
+        ownerName: row.owner_name || 'User',
+        projectId: row.project_id || null,
+        evidenceFileUrl: row.evidence_file_url || row.screenshot_url || undefined,
+        evidenceFileName: row.evidence_file_name || row.screenshot_name || undefined,
+        jobRole: row.job_role || 'custom',
+        jobRoleLabel: row.job_role_label || 'Spesialis',
+        division: row.division || 'Umum',
+        reportTitle: row.report_title || 'Bukti Kerja',
+        periodDate: row.period_date || new Date().toISOString().slice(0, 10),
+        metrics: row.metrics || {},
+        linkUrl: row.link_url || undefined,
+        screenshotUrl: row.evidence_file_url || row.screenshot_url || undefined,
+        screenshotName: row.evidence_file_name || row.screenshot_name || undefined,
+        notes: row.notes || undefined,
+        score: Number(row.score) || 0,
+        grade: (row.grade || 'C') as WorkAppraisalRecord['grade'],
+        executiveSummary: row.executive_summary || '',
+        industryBenchmarkReview: row.industry_benchmark_review || '',
+        strengths: Array.isArray(row.strengths) ? row.strengths : [],
+        improvements: Array.isArray(row.improvements) ? row.improvements : [],
+        tacticalRecommendations: Array.isArray(row.tactical_recommendations) ? row.tactical_recommendations : [],
+        createdAt: row.created_at || new Date().toISOString(),
+      })) as WorkAppraisalRecord[];
+
+      const appraisalMap = new Map<string, WorkAppraisalRecord>();
+      this.getWorkAppraisals().forEach((record) => appraisalMap.set(record.id, record));
+      remoteWorkAppraisals.forEach((record) => {
+        const local = appraisalMap.get(record.id);
+        appraisalMap.set(record.id, local?.createdAt && local.createdAt > record.createdAt ? local : record);
+      });
+      const mergedWorkAppraisals = Array.from(appraisalMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      safeStorage.setItem(STORAGE_KEYS.WORK_APPRAISALS, JSON.stringify(mergedWorkAppraisals));
+
+      const localConnections = this.getTeamConnections();
+      const connectionMap = new Map<string, TeamConnection>();
+      localConnections.forEach((connection) => connectionMap.set(connection.id, connection));
+
+      try {
+        const { data: connectionRows, error: connectionError } = await supabase
+          .from('team_connections')
+          .select('*')
+          .or(`owner_id_a.eq.${currentUserId},owner_id_b.eq.${currentUserId}`);
+
+        if (!connectionError) {
+          ((connectionRows as any[]) || []).forEach((row) => {
+            const connection: TeamConnection = {
+              id: row.id,
+              ownerIdA: row.owner_id_a,
+              ownerNameA: row.owner_name_a || 'Akun A',
+              ownerEmailA: row.owner_email_a || undefined,
+              ownerIdB: row.owner_id_b,
+              ownerNameB: row.owner_name_b || 'Akun B',
+              ownerEmailB: row.owner_email_b || undefined,
+              roleB: row.role_b || undefined,
+              partnerOwnerId: row.owner_id_b,
+              partnerName: row.owner_name_b || undefined,
+              partnerEmail: row.owner_email_b || undefined,
+              roleLabel: row.role_b || undefined,
+              status: row.status === 'pending' ? 'pending' : 'connected',
+              autoSync: row.auto_sync !== false,
+              connectedAt: row.connected_at || row.created_at || new Date().toISOString(),
+            };
+            connectionMap.set(connection.id, connection);
+          });
+        }
+      } catch (connectionFetchError) {
+        console.warn('Supabase team connection fetch notice:', connectionFetchError);
+      }
+
+      const mergedConnections = Array.from(connectionMap.values()).filter(
+        (connection) => connection.ownerIdA === currentUserId || connection.ownerIdB === currentUserId
+      );
+      safeStorage.setItem(STORAGE_KEYS.TEAM_CONNECTIONS, JSON.stringify(mergedConnections));
+
       safeStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(mergedProjects));
       safeStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(mergedEntries));
       safeStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(mergedAttendance));
 
-      return { projects: mergedProjects, entries: mergedEntries, attendance: mergedAttendance };
+      return {
+        projects: mergedProjects,
+        entries: mergedEntries,
+        attendance: mergedAttendance,
+        teamConnections: mergedConnections,
+        voiceMemos: mergedVoiceMemos,
+        workAppraisals: mergedWorkAppraisals,
+      };
     } catch (err) {
       console.error('Supabase connection error:', err);
       return null;
@@ -1646,23 +1782,34 @@ export const db = {
 
   addVoiceMemo(memo: VoiceMemoRecord): VoiceMemoRecord[] {
     const current = this.getVoiceMemos();
-    const updated = [memo, ...current.filter((m) => m.id !== memo.id)];
+    const session = this.getSavedSession();
+    const ownedMemo: VoiceMemoRecord = {
+      ...memo,
+      ownerId: memo.ownerId || session?.id,
+      ownerName: memo.ownerName || session?.fullName,
+    };
+    const updated = [ownedMemo, ...current.filter((m) => m.id !== memo.id)];
     this.saveVoiceMemos(updated);
 
     if (supabase) {
       supabase
         .from('voice_memos')
         .upsert({
-          id: memo.id,
-          title: memo.title,
-          transcript: memo.transcript,
-          summary: memo.summary,
-          category: memo.category || 'Umum',
-          key_points: memo.keyPoints || [],
-          action_items: memo.actionItems || [],
-          risk_mitigation: memo.riskMitigation || [],
-          duration_seconds: memo.durationSeconds || 0,
-          created_at: memo.createdAt,
+          id: ownedMemo.id,
+          owner_id: ownedMemo.ownerId || session?.id || 'owner-default',
+          owner_name: ownedMemo.ownerName || session?.fullName || 'User',
+          title: ownedMemo.title,
+          transcript: ownedMemo.transcript,
+          summary: ownedMemo.summary,
+          category: ownedMemo.category || 'Umum',
+          key_points: ownedMemo.keyPoints || [],
+          action_items: ownedMemo.actionItems || [],
+          risk_mitigation: ownedMemo.riskMitigation || [],
+          duration_seconds: ownedMemo.durationSeconds || 0,
+          audio_url: ownedMemo.audioUrl && /^https?:\/\//i.test(ownedMemo.audioUrl)
+            ? ownedMemo.audioUrl
+            : null,
+          created_at: ownedMemo.createdAt,
         })
         .then(({ error }) => {
           if (error) console.warn('Supabase voice_memos sync notice:', error.message);
@@ -1704,6 +1851,34 @@ export const db = {
     safeStorage.setItem(STORAGE_KEYS.WORK_APPRAISALS, JSON.stringify(records));
   },
 
+  async uploadWorkEvidence(
+    file: File,
+    ownerId: string
+  ): Promise<{ url: string | null; path: string | null; error?: string }> {
+    if (!supabase) return { url: null, path: null, error: 'Supabase belum dikonfigurasi' };
+    if (!file.type.startsWith('image/')) {
+      return { url: null, path: null, error: 'File bukti harus berupa gambar' };
+    }
+
+    const extension = file.name.includes('.')
+      ? file.name.split('.').pop()?.toLowerCase() || 'jpg'
+      : 'jpg';
+    const safeExtension = extension.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
+    const path = `${ownerId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${safeExtension}`;
+    const { error } = await supabase.storage
+      .from('work-evidence')
+      .upload(path, file, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: file.type,
+      });
+
+    if (error) return { url: null, path: null, error: error.message };
+
+    const { data } = supabase.storage.from('work-evidence').getPublicUrl(path);
+    return { url: data.publicUrl, path };
+  },
+
   addWorkAppraisal(record: WorkAppraisalRecord): WorkAppraisalRecord[] {
     const current = this.getWorkAppraisals();
     const updated = [record, ...current.filter((r) => r.id !== record.id)];
@@ -1723,8 +1898,10 @@ export const db = {
           period_date: record.periodDate,
           metrics: record.metrics,
           link_url: record.linkUrl,
-          screenshot_url: record.screenshotUrl,
-          screenshot_name: record.screenshotName,
+          screenshot_url: /^https?:\/\//i.test(record.evidenceFileUrl || record.screenshotUrl || '')
+            ? (record.evidenceFileUrl || record.screenshotUrl)
+            : null,
+          screenshot_name: record.evidenceFileName || record.screenshotName,
           notes: record.notes,
           score: record.score,
           grade: record.grade,
@@ -1744,10 +1921,21 @@ export const db = {
   },
 
   deleteWorkAppraisal(id: string): WorkAppraisalRecord[] {
-    const updated = this.getWorkAppraisals().filter((r) => r.id !== id);
+    const current = this.getWorkAppraisals();
+    const removed = current.find((r) => r.id === id);
+    const updated = current.filter((r) => r.id !== id);
     this.saveWorkAppraisals(updated);
 
     if (supabase) {
+      const evidenceUrl = removed?.evidenceFileUrl || removed?.screenshotUrl;
+      if (evidenceUrl && evidenceUrl.includes('/storage/v1/object/public/work-evidence/')) {
+        const storagePath = evidenceUrl.split('/storage/v1/object/public/work-evidence/')[1];
+        if (storagePath) {
+          supabase.storage.from('work-evidence').remove([decodeURIComponent(storagePath)]).then(({ error }) => {
+            if (error) console.warn('Supabase work evidence delete notice:', error.message);
+          });
+        }
+      }
       supabase
         .from('work_appraisals')
         .delete()
@@ -1804,7 +1992,7 @@ export const db = {
   getSubscription(user?: UserProfile | null): SubscriptionInfo {
     const activeUser = user || this.getSavedSession();
     const userId = activeUser?.id || 'owner-local-admin';
-    const userEmail = activeUser?.email || 'user@jadwalpro.com';
+    const userEmail = activeUser?.email || 'user@buktikerja.com';
     const userName = activeUser?.fullName || 'User';
 
     const map = this.getAllSubscriptions();
@@ -2021,7 +2209,20 @@ export const db = {
       }
     }
     if (!ownerId) return list;
-    return list.filter((c) => c.ownerIdA === ownerId || c.ownerIdB === ownerId);
+    return list
+      .filter((c) => c.ownerIdA === ownerId || c.ownerIdB === ownerId)
+      .map((connection) => {
+        if (connection.ownerIdA === ownerId) return connection;
+        return {
+          ...connection,
+          ownerIdA: connection.ownerIdB,
+          ownerNameA: connection.ownerNameB,
+          ownerEmailA: connection.ownerEmailB,
+          ownerIdB: connection.ownerIdA,
+          ownerNameB: connection.ownerNameA,
+          ownerEmailB: connection.ownerEmailA,
+        };
+      });
   },
 
   saveTeamConnections(list: TeamConnection[]): void {
@@ -2079,7 +2280,7 @@ export const db = {
       roleB: partnerRole,
       partnerOwnerId: cleanTargetId,
       partnerName: partnerName,
-      partnerEmail: `${cleanTargetId}@jadwalpro.id`,
+      partnerEmail: `${cleanTargetId}@buktikerja.id`,
       roleLabel: partnerRole,
       status: 'connected',
       autoSync: true,
@@ -2116,196 +2317,30 @@ export const db = {
         .then(() => {});
     }
 
-    // Jika Akun B belum memiliki sampel proyek/jadwal lokal di perangkat ini,
-    // otomatis sinkronkan data kerja Akun B agar Kalender Gabungan & Laporan Team Connect langsung menyatu!
-    const hasPartnerEntries = allEntries.some((e) => e.ownerId === cleanTargetId);
-    let updatedProjects = [...allProjects];
-    let updatedEntries = [...allEntries];
-    let updatedAttendance = [...allAttendance];
-
-    if (!hasPartnerEntries) {
-      const today = new Date();
-      const yyyy = today.getFullYear();
-      const mm = String(today.getMonth() + 1).padStart(2, '0');
-
-      const partnerProj1Id = `proj-partner-${cleanTargetId.slice(0, 5)}-1`;
-      const partnerProj2Id = `proj-partner-${cleanTargetId.slice(0, 5)}-2`;
-
-      if (!updatedProjects.some((p) => p.id === partnerProj1Id)) {
-        updatedProjects.push(
-          {
-            id: partnerProj1Id,
-            name: `Pengembangan Sistem (${partnerName})`,
-            color: '#0ea5e9',
-            ownerId: cleanTargetId,
-            ownerName: partnerName,
-            programs: [
-              { id: `prog-${partnerProj1Id}-1`, name: 'Integrasi Modul API' },
-              { id: `prog-${partnerProj1Id}-2`, name: 'Pengujian Beban Server' },
-            ],
-            createdAt: nowIso,
-          },
-          {
-            id: partnerProj2Id,
-            name: `Operasional & Audit (${partnerName})`,
-            color: '#a855f7',
-            ownerId: cleanTargetId,
-            ownerName: partnerName,
-            programs: [
-              { id: `prog-${partnerProj2Id}-1`, name: 'Sinkronisasi Data Tim' },
-            ],
-            createdAt: nowIso,
-          }
-        );
-        this.saveProjects(updatedProjects);
-      }
-
-      const samplePartnerEntries: ScheduleEntry[] = [
-        {
-          id: `ent-p-${cleanTargetId.slice(0, 4)}-1`,
-          date: `${yyyy}-${mm}-03`,
-          completedDate: `${yyyy}-${mm}-05`,
-          durationDays: 3,
-          title: 'Sinkronisasi Arsitektur Database & Endpoint API',
-          projectId: partnerProj1Id,
-          programId: `prog-${partnerProj1Id}-1`,
-          status: 'selesai',
-          notes: `Dikerjakan oleh ${partnerName} (Tersinkronisasi via Team Connect).`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: `ent-p-${cleanTargetId.slice(0, 4)}-2`,
-          date: `${yyyy}-${mm}-06`,
-          completedDate: `${yyyy}-${mm}-06`,
-          durationDays: 1,
-          title: 'Audit Keamanan & Standarisasi Laporan Tim',
-          projectId: partnerProj2Id,
-          programId: `prog-${partnerProj2Id}-1`,
-          status: 'selesai',
-          notes: `Verifikasi protokol oleh ${partnerName}.`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: `ent-p-${cleanTargetId.slice(0, 4)}-3`,
-          date: `${yyyy}-${mm}-10`,
-          completedDate: null,
-          durationDays: 2,
-          title: 'Optimasi Performa & Pengujian Integrasi Lintas Akun',
-          projectId: partnerProj1Id,
-          programId: `prog-${partnerProj1Id}-2`,
-          status: 'berjalan',
-          notes: `Kolaborasi langsung dengan ${currentUser.fullName} melalui Auto-Connect.`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: `ent-p-${cleanTargetId.slice(0, 4)}-4`,
-          date: `${yyyy}-${mm}-12`,
-          completedDate: null,
-          durationDays: 1,
-          title: 'Evaluasi Mingguan & Penyelarasan Target Kuartal',
-          projectId: partnerProj2Id,
-          programId: `prog-${partnerProj2Id}-1`,
-          status: 'belum_mulai',
-          notes: `Agenda bersama ${currentUser.fullName} & ${partnerName}.`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-      ];
-
-      updatedEntries = [...samplePartnerEntries, ...updatedEntries];
-      this.saveEntries(updatedEntries);
-
-      const samplePartnerAtt: AttendanceRecord[] = [
-        {
-          id: `att-p-${cleanTargetId.slice(0, 4)}-1`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          date: `${yyyy}-${mm}-03`,
-          type: 'hadir',
-          checkInTime: '07:55',
-          checkOutTime: '17:05',
-          workDurationHours: 8,
-          regularWorkHours: 8,
-          overtimeHours: 0,
-          shiftCategory: 'normal',
-          shiftNotes: 'Shift Normal Tepat Waktu',
-          isLate: false,
-          notes: 'Hadir tepat waktu (Auto-Sync Team Connect)',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: `att-p-${cleanTargetId.slice(0, 4)}-2`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          date: `${yyyy}-${mm}-06`,
-          type: 'hadir',
-          checkInTime: '08:00',
-          checkOutTime: '19:00',
-          workDurationHours: 10,
-          regularWorkHours: 8,
-          overtimeHours: 2,
-          shiftCategory: 'lembur_akhir',
-          shiftNotes: 'Shift Reguler 8j + Lembur 2j (Total 10 Jam Genap)',
-          isLate: false,
-          isOvertimeConfirmed: true,
-          overtimeReason: 'Lembur penyelesaian integrasi modul laporan tim',
-          notes: 'Lembur sore terverifikasi',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        {
-          id: `att-p-${cleanTargetId.slice(0, 4)}-3`,
-          ownerId: cleanTargetId,
-          ownerName: partnerName,
-          date: `${yyyy}-${mm}-10`,
-          type: 'hadir',
-          checkInTime: '07:50',
-          checkOutTime: '18:00',
-          workDurationHours: 9,
-          regularWorkHours: 8,
-          overtimeHours: 1,
-          shiftCategory: 'lembur_akhir',
-          shiftNotes: 'Shift Reguler 8j + Lembur 1j (Total 9 Jam Genap)',
-          isLate: false,
-          isOvertimeConfirmed: true,
-          overtimeReason: 'Pendampingan rilis fitur gabungan',
-          notes: 'Hadir & lembur 1 jam genap',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-      ];
-
-      updatedAttendance = [...samplePartnerAtt, ...updatedAttendance];
-      this.saveAttendance(updatedAttendance);
-    }
-
     return {
       connections: updatedConnections.filter(
         (c) => c.ownerIdA === currentUser.id || c.ownerIdB === currentUser.id
       ),
       partnerId: cleanTargetId,
       partnerName,
-      projects: updatedProjects,
-      entries: updatedEntries,
-      attendance: updatedAttendance,
+      projects: allProjects,
+      entries: allEntries,
+      attendance: allAttendance,
     };
   },
 
   removeTeamConnection(connectionId: string, currentOwnerId?: string): TeamConnection[] {
     const updated = this.getTeamConnections().filter((c) => c.id !== connectionId);
     this.saveTeamConnections(updated);
+    if (supabase) {
+      supabase
+        .from('team_connections')
+        .delete()
+        .eq('id', connectionId)
+        .then(({ error }) => {
+          if (error) console.warn('Supabase remove team connection error:', error.message);
+        });
+    }
     if (!currentOwnerId) return updated;
     return updated.filter((c) => c.ownerIdA === currentOwnerId || c.ownerIdB === currentOwnerId);
   },

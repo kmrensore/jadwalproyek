@@ -145,6 +145,9 @@ export interface WorkAppraisalRecord {
   id: string;
   ownerId: string;
   ownerName: string;
+  projectId?: string | null;
+  evidenceFileUrl?: string;
+  evidenceFileName?: string;
   jobRole: string;
   jobRoleLabel: string;
   division: string;
@@ -589,7 +592,7 @@ function generateAIVoiceSummary(rawTranscript: string): {
   }
   if (riskMitigation.length === 0) {
     riskMitigation.push('Konfirmasi ulang penanggung jawab (PIC) serta batas waktu penyelesaian tiap action item.');
-    riskMitigation.push('Dokumentasikan progres dan hasil akhir langsung di kalender proyek JadwalPro.');
+    riskMitigation.push('Dokumentasikan progres dan hasil akhir langsung di kalender proyek BuktiKerja.');
   }
 
   // 5. Rangkuman Eksekutif Seimbang (Mencakup Awal, Inti Tengah, dan Penutup Pembicaraan)
@@ -1181,7 +1184,7 @@ function captureAndWatermarkSnapshot(
   // Header status
   ctx.font = 'bold 13px Inter, sans-serif';
   ctx.fillStyle = '#38bdf8';
-  ctx.fillText(`JadwalPro Verified • ${info.status.toUpperCase()}`, 12, targetHeight - bannerH + 20);
+  ctx.fillText(`BuktiKerja Verified • ${info.status.toUpperCase()}`, 12, targetHeight - bannerH + 20);
 
   // Keterangan nama & waktu real
   ctx.font = '11px Inter, sans-serif';
@@ -1384,7 +1387,7 @@ export default function App() {
 
   // Tab Navigasi Utama: 'calendar' | 'attendance' | 'reminders' | 'report' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
   const [activeMainTab, setActiveMainTab] = useState<
-    'calendar' | 'attendance' | 'reminders' | 'report' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
+    'calendar' | 'attendance' | 'reminders' | 'report' | 'work_evidence' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
   >('calendar');
 
   // State User & Auth (Auto-login membaca sesi tersimpan langsung saat inisialisasi)
@@ -1471,6 +1474,8 @@ export default function App() {
   const [appraisalScreenshotUrl, setAppraisalScreenshotUrl] = useState<string | null>(null);
   const [appraisalScreenshotName, setAppraisalScreenshotName] = useState<string>('');
   const [appraisalNotes, setAppraisalNotes] = useState<string>('Video menggunakan teknik pacing cut cepat, hook 3 detik awal, dan visual color grading kontras.');
+  const [evidenceProjectId, setEvidenceProjectId] = useState<string>('');
+  const [evidenceUploadFile, setEvidenceUploadFile] = useState<File | null>(null);
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Metrik Spesifik Per Role
@@ -1534,6 +1539,7 @@ export default function App() {
   const isRecordingVoiceRef = useRef<boolean>(false);
   const finalVoiceTranscriptRef = useRef<string>('');
   const voiceAudioCtxRef = useRef<AudioContext | null>(null);
+  const voiceMediaStreamRef = useRef<MediaStream | null>(null);
   const voiceMicAnimRef = useRef<number | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
   const [voiceSummaryResult, setVoiceSummaryResult] = useState<{
@@ -1776,7 +1782,7 @@ export default function App() {
         lower.includes('kemampuan') ||
         lower.includes('skills')
       ) {
-        reply = `Saya adalah AI Assistant khusus JadwalPro yang dikunci secara ketat untuk menangani operasional aplikasi web ini: manajemen proyek, penjadwalan tolak ukur kalender, kalkulasi jam kerja genap & lembur, serta evaluasi revisi khusus untuk data ID owner Anda.`;
+        reply = `Saya adalah AI Assistant khusus BuktiKerja yang dikunci secara ketat untuk menangani operasional aplikasi web ini: manajemen proyek, penjadwalan tolak ukur kalender, kalkulasi jam kerja genap & lembur, serta evaluasi revisi khusus untuk data ID owner Anda.`;
       } else {
         reply = `Saya memverifikasi data proyek untuk ${currentUser?.fullName || 'Owner'}: Terdapat ${myProjects.length} proyek aktif (${myProjects.map((p) => p.name).join(', ') || 'Semua'}). Seluruh metrik jadwal beroperasi normal sesuai tolak ukur presensi terpadu.`;
       }
@@ -1795,7 +1801,7 @@ export default function App() {
     }, 500);
   };
 
-  // State Gemini AI Assistant Chatbot Khusus JadwalPro
+  // State Gemini AI Assistant Chatbot Khusus BuktiKerja
   const [isAIChatOpen, setIsAIChatOpen] = useState<boolean>(false);
   const [aiChatInput, setAiChatInput] = useState<string>('');
   const [aiChatMessages, setAiChatMessages] = useState<
@@ -1803,7 +1809,7 @@ export default function App() {
   >([
     {
       sender: 'ai',
-      text: 'Halo! Saya Gemini Assistant resmi JadwalPro. Saya siap membantu mengevaluasi kendala proyek, meninjau status revisi aktif, dan menganalisis jam kerja lembur khusus untuk akun Anda. Silakan klik topik rekomendasi di bawah atau ketik pertanyaan seputar proyek Anda!',
+      text: 'Halo! Saya Gemini Assistant resmi BuktiKerja. Saya siap membantu mengevaluasi kendala proyek, meninjau status revisi aktif, dan menganalisis jam kerja lembur khusus untuk akun Anda. Silakan klik topik rekomendasi di bawah atau ketik pertanyaan seputar proyek Anda!',
       time: 'Baru saja',
     },
   ]);
@@ -1992,6 +1998,12 @@ export default function App() {
                 setProjects(remote.projects);
                 setEntries(remote.entries);
                 if (remote.attendance) setAttendance(remote.attendance);
+                if (remote.teamConnections) setTeamConnections(db.getTeamConnections(user.id));
+                if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
+                if (remote.workAppraisals) {
+                  setSavedAppraisals(remote.workAppraisals);
+                  setCurrentAppraisal(remote.workAppraisals[0] || null);
+                }
               }
             });
           }
@@ -2050,7 +2062,7 @@ export default function App() {
             icon: options.icon || '/favicon.ico',
             badge: '/favicon.ico',
             vibrate: [200, 100, 200, 100, 400],
-            tag: 'jadwalpro-reminder',
+            tag: 'buktikerja-reminder',
             renotify: true,
           });
           return;
@@ -2387,9 +2399,9 @@ export default function App() {
 
       // Buat Web App Manifest Dinamis agar saat di-install di Windows, Android, Mac, iOS tampil full seperti Native App
       const dynamicManifest = {
-        id: 'jadwalpro-pulse-standalone-app',
-        name: 'JadwalPro Pulse — Aplikasi Proyek & Presensi',
-        short_name: 'JadwalPro',
+        id: 'buktikerja-pulse-standalone-app',
+        name: 'BuktiKerja Pulse — Aplikasi Proyek & Presensi',
+        short_name: 'BuktiKerja',
         description: 'Aplikasi Manajemen Proyek, Kalender Kerja, Presensi GPS & Evaluasi Kinerja',
         start_url: `${window.location.origin}${window.location.pathname}?mode=standalone_app`,
         scope: `${window.location.origin}/`,
@@ -2469,7 +2481,7 @@ export default function App() {
         const choice = await deferredPwaPrompt.userChoice;
         if (choice && choice.outcome === 'accepted') {
           setDeferredPwaPrompt(null);
-          showToast('Aplikasi JadwalPro berhasil dipasang dengan Ikon Frekuensi Unik! ⚡');
+          showToast('Aplikasi BuktiKerja berhasil dipasang dengan Ikon Frekuensi Unik! ⚡');
           setIsFrequencyShortcutModalOpen(false);
           return;
         }
@@ -2483,7 +2495,7 @@ export default function App() {
       // File .bat Launcher Windows yang membuka Microsoft Edge / Google Chrome dalam mode --app (Jendela Aplikasi Mandiri)
       const batContent = [
         '@echo off',
-        'title JadwalPro Standalone App Launcher',
+        'title BuktiKerja Standalone App Launcher',
         'start "" msedge --app="' + appUrl + '" || start "" chrome --app="' + appUrl + '" || start "" "' + appUrl + '"',
         'exit',
       ].join('\r\n');
@@ -2491,12 +2503,12 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'JadwalPro-Desktop-App.bat';
+      a.download = 'BuktiKerja-Desktop-App.bat';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('Pintasan App Windows (JadwalPro-Desktop-App.bat) berhasil dibuat! Klik 2x di Desktop untuk buka seperti App asli.');
+      showToast('Pintasan App Windows (BuktiKerja-Desktop-App.bat) berhasil dibuat! Klik 2x di Desktop untuk buka seperti App asli.');
       return;
     }
 
@@ -2504,7 +2516,7 @@ export default function App() {
       // File .command macOS yang membuka jendela aplikasi mandiri siap ditaruh di Dock Mac
       const cmdContent = [
         '#!/bin/bash',
-        '# JadwalPro Native-Like macOS Dock App Launcher',
+        '# BuktiKerja Native-Like macOS Dock App Launcher',
         'if [ -d "/Applications/Google Chrome.app" ]; then',
         '  open -n -a "Google Chrome" --args --app="' + appUrl + '"',
         'elif [ -d "/Applications/Microsoft Edge.app" ]; then',
@@ -2517,7 +2529,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'JadwalPro-Dock-App.command';
+      a.download = 'BuktiKerja-Dock-App.command';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -2530,8 +2542,8 @@ export default function App() {
     if (typeof navigator !== 'undefined' && (navigator as any).share) {
       try {
         await (navigator as any).share({
-          title: 'JadwalPro — Aplikasi Proyek & Absensi',
-          text: 'Pasang Pintasan Aplikasi JadwalPro ke Layar Utama (Home Screen)',
+          title: 'BuktiKerja — Aplikasi Proyek & Absensi',
+          text: 'Pasang Pintasan Aplikasi BuktiKerja ke Layar Utama (Home Screen)',
           url: appUrl,
         });
         showToast('Pilih "Tambahkan ke Layar Utama / Add to Home Screen" pada menu perangkat Anda.');
@@ -2552,7 +2564,7 @@ export default function App() {
     if (!dataUrl) return;
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = 'JadwalPro-Unique-Pulse-Icon-512.png';
+    a.download = 'BuktiKerja-Unique-Pulse-Icon-512.png';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -3574,6 +3586,20 @@ export default function App() {
     setPartnerOwnerIdInput('');
     setPartnerNameInput('');
     showToast(`Auto-Connect berhasil! Akun "${res.partnerName}" (${res.partnerId}) kini terhubung di TEAM CONNECT.`);
+    if (db.fetchFromSupabase) {
+      void db.fetchFromSupabase(currentUser.id).then((remote) => {
+        if (!remote) return;
+        setProjects(remote.projects);
+        setEntries(remote.entries);
+        setAttendance(remote.attendance);
+        setTeamConnections(db.getTeamConnections(currentUser.id));
+        if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
+        if (remote.workAppraisals) {
+          setSavedAppraisals(remote.workAppraisals);
+          setCurrentAppraisal(remote.workAppraisals[0] || null);
+        }
+      });
+    }
   };
 
   const handleRemoveTeamConnection = (connId: string) => {
@@ -4984,19 +5010,30 @@ export default function App() {
     }
   };
 
-  const handleAppraisalScreenshotUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAppraisalScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       showToast('File harus berupa gambar (JPG, PNG, WEBP)');
       return;
     }
+    setEvidenceUploadFile(file);
     setAppraisalScreenshotName(file.name);
     const reader = new FileReader();
-    reader.onload = (uploadEvent) => {
+    reader.onload = async (uploadEvent) => {
       const result = uploadEvent.target?.result as string;
       setAppraisalScreenshotUrl(result);
-      showToast(`Bukti gambar "${file.name}" berhasil diunggah!`);
+      if (currentUser && (db as any).uploadWorkEvidence) {
+        const upload = await (db as any).uploadWorkEvidence(file, currentUser.id);
+        if (upload.url) {
+          setAppraisalScreenshotUrl(upload.url);
+          showToast(`Bukti gambar "${file.name}" berhasil diunggah ke penyimpanan!`);
+        } else {
+          showToast(upload.error || 'Bukti belum bisa sinkron ke Supabase, tersimpan lokal sementara');
+        }
+      } else {
+        showToast(`Bukti gambar "${file.name}" tersimpan lokal!`);
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -5033,6 +5070,10 @@ export default function App() {
 
       metrics['Profesi & Divisi'] = `${roleName} • ${appraisalDivision}`;
       metrics['Periode Pelaksanaan'] = formatDateShortIndo(appraisalPeriodDate);
+      if (evidenceProjectId) {
+        const evidenceProject = projects.find((project) => project.id === evidenceProjectId);
+        if (evidenceProject) metrics['Proyek Terkait'] = evidenceProject.name;
+      }
       if (relatedTask) {
         metrics['Keterkaitan Proyek'] = relatedTask.title;
       }
@@ -5181,6 +5222,9 @@ export default function App() {
         id: 'appraisal-' + Date.now().toString(36),
         ownerId: currentUser.id,
         ownerName: currentUser.fullName,
+        projectId: evidenceProjectId || null,
+        evidenceFileUrl: /^https?:\/\//i.test(appraisalScreenshotUrl || '') ? (appraisalScreenshotUrl || undefined) : undefined,
+        evidenceFileName: evidenceUploadFile?.name || appraisalScreenshotName || undefined,
         jobRole: appraisalJobRole,
         jobRoleLabel: roleName,
         division: appraisalDivision,
@@ -5324,6 +5368,11 @@ export default function App() {
   };
 
   const startVoiceRecording = async () => {
+    if (typeof MediaRecorder === 'undefined') {
+      showToast('Browser ini tidak mendukung perekaman audio. Gunakan Chrome atau Edge versi terbaru');
+      return;
+    }
+
     setVoiceTranscript('');
     finalVoiceTranscriptRef.current = '';
     setVoiceSummaryResult(null);
@@ -5354,6 +5403,7 @@ export default function App() {
               };
 
         const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        voiceMediaStreamRef.current = stream;
         let recordStream = stream;
 
         // Proses audio lewat Web Audio API: Compressor + Gain Boost agar suara ruangan tertangkap luas & seimbang
@@ -5415,6 +5465,7 @@ export default function App() {
           };
           reader.readAsDataURL(blob);
           stream.getTracks().forEach((track) => track.stop());
+          voiceMediaStreamRef.current = null;
         };
 
         recorder.start(1000);
@@ -5525,6 +5576,11 @@ export default function App() {
       }
     }
 
+    if (voiceMediaStreamRef.current) {
+      voiceMediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      voiceMediaStreamRef.current = null;
+    }
+
     if (voiceAudioCtxRef.current) {
       try {
         voiceAudioCtxRef.current.close();
@@ -5617,7 +5673,7 @@ export default function App() {
   const copyVoiceSummaryText = () => {
     if (!voiceSummaryResult) return;
     const lines = [
-      '*KESIMPULAN SUARA & REKOMENDASI TUGAS (JadwalPro AI)*',
+      '*KESIMPULAN SUARA & REKOMENDASI TUGAS (BuktiKerja AI)*',
       '',
       '🎯 *RINGKASAN EKSEKUTIF:*',
       voiceSummaryResult.summary,
@@ -5673,7 +5729,7 @@ export default function App() {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
     const summaryRows = [
-      ['LAPORAN LENGKAP JADWALPRO'],
+      ['LAPORAN LENGKAP BUKTIKERJA'],
       ['Nama / Owner', reportData.owner.fullName],
       ['ID Owner', reportData.owner.id],
       ['Periode Mulai', reportData.startDate],
@@ -5934,8 +5990,8 @@ export default function App() {
     if (strengths.length === 0) {
       strengths.push(
         aiReportLang === 'en'
-          ? `All operational activities are logged and traceable inside JadwalPro.`
-          : `Seluruh aktivitas kerja dan absensi sudah terdokumentasi rapi di JadwalPro.`
+          ? `All operational activities are logged and traceable inside BuktiKerja.`
+          : `Seluruh aktivitas kerja dan absensi sudah terdokumentasi rapi di BuktiKerja.`
       );
     }
 
@@ -6017,7 +6073,7 @@ export default function App() {
   const buildAIReportMarkdownText = () => {
     if (!reportData || !aiReportSummary) return '';
     return [
-      `# RINGKASAN AI LAPORAN KINERJA — JADWALPRO`,
+      `# RINGKASAN AI LAPORAN KINERJA — BUKTIKERJA`,
       `Nama / Owner : ${reportData.owner.fullName} (${reportData.owner.id})`,
       `Periode      : ${formatDateShortIndo(reportData.startDate)} s/d ${formatDateShortIndo(reportData.endDate)}`,
       `Skor Kinerja : ${reportData.performanceScore}/100 (${aiReportSummary.predikat})`,
@@ -6133,7 +6189,7 @@ export default function App() {
 </head>
 <body>
   <div class="card">
-    <span class="badge">Paket Lengkap Laporan Kinerja • JadwalPro</span>
+    <span class="badge">Paket Lengkap Laporan Kinerja • BuktiKerja</span>
     <h1>${escapeHtml(reportData.owner.fullName)}</h1>
     <div class="meta">Periode: <strong>${escapeHtml(formatDateShortIndo(reportData.startDate))} s/d ${escapeHtml(formatDateShortIndo(reportData.endDate))}</strong> • Skor: <strong>${reportData.performanceScore}/100 (${escapeHtml(aiReportSummary.predikat)})</strong></div>
     <div class="grid">
@@ -6263,7 +6319,7 @@ export default function App() {
         pdf.setFontSize(8);
         pdf.setTextColor(100, 116, 139);
         pdf.text(
-          `JadwalPro • Laporan Kinerja${continuation ? ' (lanjutan)' : ''}`,
+          `BuktiKerja • Laporan Kinerja${continuation ? ' (lanjutan)' : ''}`,
           margin,
           pageHeight - 5
         );
@@ -6361,6 +6417,12 @@ export default function App() {
                 setProjects(remote.projects);
                 setEntries(remote.entries);
                 if (remote.attendance) setAttendance(remote.attendance);
+                if (remote.teamConnections) setTeamConnections(db.getTeamConnections(user.id));
+                if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
+                if (remote.workAppraisals) {
+                  setSavedAppraisals(remote.workAppraisals);
+                  setCurrentAppraisal(remote.workAppraisals[0] || null);
+                }
               }
             });
           }
@@ -6436,7 +6498,7 @@ export default function App() {
       <header className="shrink-0 z-30 bg-white border-b border-slate-200/90 print:hidden shadow-xs">
         {/* BARIS 1: BRAND LOGO, BADGE LANGGANAN, DIKTE AI, PROFIL & KELUAR */}
         <div className="w-full px-3 sm:px-5 lg:px-7 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Kiri: Tombol Menu Sidebar (Mobile/Tablet) & Brand JadwalPro */}
+          {/* Kiri: Tombol Menu Sidebar (Mobile/Tablet) & Brand BuktiKerja */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -6454,7 +6516,7 @@ export default function App() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="font-black text-sm sm:text-base lg:text-lg tracking-tight text-slate-900 truncate">
-                  JadwalPro
+                  BuktiKerja
                 </h1>
                 <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80">
                   Workspace Kinerja 2026
@@ -6525,11 +6587,11 @@ export default function App() {
 
         {/* BARIS 2: NAVIGASI TAB UTAMA (RAPI & PROPORSIONAL DI MOBILE 4x2, TABLET 4x2 / 8-KOLOM, DAN DESKTOP 8-KOLOM) */}
         <div className="hidden lg:block w-full px-5 lg:px-7 py-1.5 bg-slate-50/90 border-t border-slate-200/80">
-          <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-1 sm:gap-1.5">
+          <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-9 gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setActiveMainTab('calendar')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'calendar'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
@@ -6542,7 +6604,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('attendance')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-2 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'attendance'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
@@ -6555,7 +6617,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('reminders')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-5 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'reminders'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
@@ -6571,7 +6633,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('report')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-3 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'report'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
@@ -6583,8 +6645,21 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setActiveMainTab('work_evidence')}
+              className={`order-4 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+                activeMainTab === 'work_evidence'
+                  ? 'bg-violet-600 text-white shadow-xs'
+                  : 'bg-violet-50/90 text-violet-800 hover:bg-violet-100 border border-violet-200/80'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Bukti Kerja</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveMainTab('ai_performance')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-6 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'ai_performance'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
@@ -6597,7 +6672,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('ideas')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-7 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'ideas'
                   ? 'bg-amber-500 text-white shadow-xs'
                   : 'bg-amber-50/90 text-amber-900 hover:bg-amber-100 border border-amber-200/80'
@@ -6610,7 +6685,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('team_connect')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-8 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'team_connect'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'bg-emerald-50/90 text-emerald-900 hover:bg-emerald-100 border border-emerald-200/80'
@@ -6623,7 +6698,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveMainTab('voice_ai')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-9 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'voice_ai'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-indigo-50/80 text-indigo-800 hover:bg-indigo-100 border border-indigo-200/70'
@@ -8676,7 +8751,7 @@ export default function App() {
                         {formatDateShortIndo(reportData.startDate)} s/d{' '}
                         {formatDateShortIndo(reportData.endDate)}
                       </strong>{' '}
-                      • Generated via JadwalPro
+                      • Generated via BuktiKerja
                     </p>
                   </div>
 
@@ -9831,7 +9906,7 @@ export default function App() {
                 </div>
 
                 {/* Lembar Tanda Tangan */}
-                {/* AGENT AI GEMINI ASSISTANT DENGAN LOGO JADWALPRO */}
+                {/* AGENT AI GEMINI ASSISTANT DENGAN LOGO BUKTIKERJA */}
                   <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white border border-indigo-800/40 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
                     <div className="flex items-center gap-3.5">
                       <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-amber-400 p-0.5 shadow-lg shrink-0 flex items-center justify-center">
@@ -9842,10 +9917,10 @@ export default function App() {
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
                           <h4 className="font-extrabold text-base text-white tracking-tight">
-                            Gemini AI JadwalPro Assistant
+                            Gemini AI BuktiKerja Assistant
                           </h4>
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                            Agent Khusus JadwalPro
+                            Agent Khusus BuktiKerja
                           </span>
                         </div>
                         <p className="text-xs text-indigo-200/90 max-w-xl">
@@ -9860,7 +9935,7 @@ export default function App() {
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-600 hover:from-indigo-400 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/25 transition-all transform hover:-translate-y-0.5 shrink-0"
                     >
                       <MessageSquare className="w-4 h-4 text-amber-300" />
-                      <span>Chat dengan AI JadwalPro</span>
+                      <span>Chat dengan AI BuktiKerja</span>
                     </button>
                   </div>
 
@@ -9877,7 +9952,235 @@ export default function App() {
                     <p>Mengetahui &amp; Disetujui oleh,</p>
                     <div className="h-16" />
                     <p className="font-bold text-slate-900 underline">Project Lead / Management</p>
-                    <p className="text-[10px] text-slate-500">JadwalPro System Verification</p>
+                    <p className="text-[10px] text-slate-500">BuktiKerja System Verification</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* HALAMAN BARU: BUKTI KERJA ADAPTIF PER DIVISI */}
+          {activeMainTab === 'work_evidence' && (
+            <div className="space-y-5">
+              <div className="relative overflow-hidden rounded-3xl border border-violet-200 bg-gradient-to-r from-slate-950 via-violet-950 to-indigo-950 p-5 sm:p-7 text-white shadow-xl">
+                <div className="relative z-10 max-w-3xl">
+                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-violet-300/30 bg-violet-400/15 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-200">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Bukti output kerja adaptif
+                  </div>
+                  <h2 className="text-xl font-black tracking-tight sm:text-2xl">Bukti Kerja</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-violet-100/80 sm:text-sm">
+                    Simpan hasil pekerjaan, data penjualan, foto lapangan, tautan konten, dan screenshot analitik dalam satu halaman yang menyesuaikan diri dengan divisi kerja Anda.
+                  </p>
+                </div>
+                <Camera className="pointer-events-none absolute -bottom-8 -right-6 h-36 w-36 text-white/10" />
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="space-y-5 lg:col-span-7">
+                  <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+                    <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
+                      <Briefcase className="h-4 w-4 text-violet-600" />
+                      <h3 className="text-sm font-extrabold text-slate-900">1. Informasi pencatatan</h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Divisi / Profesi</label>
+                        <select
+                          value={appraisalJobRole}
+                          onChange={(event) => handleRoleSelectionChange(event.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                        >
+                          {APPRAISAL_ROLES.map((role) => (
+                            <option key={role.id} value={role.id}>{role.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Nama Divisi</label>
+                        <input
+                          value={appraisalDivision}
+                          onChange={(event) => setAppraisalDivision(event.target.value)}
+                          placeholder="Contoh: Sosial Media, Sales, Lapangan"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                        />
+                      </div>
+                      {appraisalJobRole === 'custom' && (
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-xs font-bold text-slate-700">Nama Jabatan Kustom</label>
+                          <input
+                            value={appraisalCustomRole}
+                            onChange={(event) => setAppraisalCustomRole(event.target.value)}
+                            placeholder="Contoh: UI/UX Designer, Staff Gudang"
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                          />
+                        </div>
+                      )}
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Judul Output Pekerjaan</label>
+                        <input
+                          value={appraisalTitle}
+                          onChange={(event) => setAppraisalTitle(event.target.value)}
+                          placeholder="Contoh: Video kampanye, closing deal, laporan progres"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Tanggal Bukti</label>
+                        <input
+                          type="date"
+                          value={appraisalPeriodDate}
+                          onChange={(event) => setAppraisalPeriodDate(event.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Proyek Terkait</label>
+                        <select
+                          value={evidenceProjectId}
+                          onChange={(event) => setEvidenceProjectId(event.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                        >
+                          <option value="">Tanpa proyek</option>
+                          {projects.filter((project) => !project.ownerId || project.ownerId === currentUser.id).map((project) => (
+                            <option key={project.id} value={project.id}>{project.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+                    <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
+                      <Sparkles className="h-4 w-4 text-violet-600" />
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        2. Bukti yang mendukung
+                      </h3>
+                    </div>
+
+                    <div className="space-y-3">
+                      <label
+                        htmlFor="work-evidence-upload"
+                        className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/30 p-5 text-center transition-colors hover:border-violet-400 hover:bg-violet-50"
+                      >
+                        {appraisalScreenshotUrl ? (
+                          <img src={appraisalScreenshotUrl} alt="Preview bukti kerja" className="mb-3 max-h-44 rounded-xl object-contain" />
+                        ) : (
+                          <Upload className="mb-2 h-7 w-7 text-violet-500" />
+                        )}
+                        <span className="text-xs font-extrabold text-slate-800">
+                          {appraisalScreenshotName || 'Unggah foto atau screenshot bukti'}
+                        </span>
+                        <span className="mt-1 text-[10px] text-slate-500">JPG, PNG, atau WEBP</span>
+                        <input
+                          id="work-evidence-upload"
+                          ref={appraisalFileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleAppraisalScreenshotUpload}
+                        />
+                      </label>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Tautan Aktif / Live Output</label>
+                        <input
+                          value={appraisalLinkUrl}
+                          onChange={(event) => setAppraisalLinkUrl(event.target.value)}
+                          placeholder={
+                            appraisalJobRole === 'sales_marketing'
+                              ? 'CRM, spreadsheet prospek, invoice, atau deal'
+                              : appraisalJobRole === 'video_editor' || appraisalJobRole === 'content_creator'
+                                ? 'Link TikTok, Instagram, YouTube, atau portfolio'
+                                : 'Link deliverable, dashboard, dokumen, atau repository'
+                          }
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">Catatan Hasil / Angka Penting</label>
+                        <textarea
+                          rows={4}
+                          value={appraisalNotes}
+                          onChange={(event) => setAppraisalNotes(event.target.value)}
+                          placeholder={
+                            appraisalJobRole === 'sales_marketing'
+                              ? 'Nama prospek, nominal deal, status closing, jadwal follow-up...'
+                              : 'Hasil pencapaian, data performa, kendala, dan catatan verifikasi...'
+                          }
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs leading-relaxed text-slate-800"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleRunWorkAppraisal}
+                        disabled={isEvaluatingAppraisal}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-xs font-black text-white shadow-lg shadow-violet-500/20 disabled:opacity-50"
+                      >
+                        {isEvaluatingAppraisal ? <BrainCircuit className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                        <span>{isEvaluatingAppraisal ? 'Menganalisis bukti...' : 'Simpan & Analisis Bukti Kerja'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-5 lg:col-span-5">
+                  {currentAppraisal ? (
+                    <div className="rounded-3xl border border-violet-200 bg-white p-5 shadow-sm">
+                      <div className="mb-4 flex items-center justify-between border-b border-violet-100 pb-3">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-wider text-violet-600">Bukti terbaru</div>
+                          <h3 className="mt-0.5 text-sm font-black text-slate-900">{currentAppraisal.reportTitle}</h3>
+                        </div>
+                        <span className="rounded-full bg-violet-100 px-2.5 py-1 text-xs font-black text-violet-700">
+                          {currentAppraisal.score}/100
+                        </span>
+                      </div>
+                      {currentAppraisal.screenshotUrl && (
+                        <img src={currentAppraisal.screenshotUrl} alt="Bukti pekerjaan" className="mb-4 max-h-48 w-full rounded-2xl bg-slate-900 object-contain" />
+                      )}
+                      <p className="text-xs leading-relaxed text-slate-700">{currentAppraisal.executiveSummary}</p>
+                      <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {Object.entries(currentAppraisal.metrics).slice(0, 8).map(([key, value]) => (
+                          <div key={key} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                            <div className="text-[9px] font-bold uppercase text-slate-400">{key}</div>
+                            <div className="mt-0.5 truncate text-[11px] font-extrabold text-slate-800">{String(value)}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+                      <FileText className="mx-auto h-8 w-8 text-slate-300" />
+                      <p className="mt-3 text-xs font-bold text-slate-600">Belum ada bukti kerja yang dianalisis.</p>
+                    </div>
+                  )}
+
+                  <div className="rounded-3xl border border-slate-200 bg-white p-5">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">Riwayat Bukti Kerja</h3>
+                    {savedAppraisals.length === 0 ? (
+                      <p className="mt-3 text-xs text-slate-400">Riwayat belum tersedia.</p>
+                    ) : (
+                      <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
+                        {savedAppraisals.slice(0, 12).map((record) => (
+                          <button
+                            key={record.id}
+                            type="button"
+                            onClick={() => setCurrentAppraisal(record)}
+                            className="flex w-full items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left hover:border-violet-300"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-bold text-slate-800">{record.reportTitle}</div>
+                              <div className="mt-1 text-[10px] text-slate-500">{record.jobRoleLabel} • {formatDateShortIndo(record.periodDate)}</div>
+                            </div>
+                            <span className="shrink-0 rounded-lg bg-white px-2 py-1 text-[10px] font-black text-violet-700">{record.score}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -11296,9 +11599,6 @@ export default function App() {
                                   </span>
                                 )}
                               </div>
-                              <div className="font-bold text-xs text-slate-900 truncate">
-                                {memo.title}
-                              </div>
                               <p className="text-[11px] text-slate-500 line-clamp-2 mt-0.5 leading-relaxed">
                                 {memo.summary}
                               </p>
@@ -11640,7 +11940,7 @@ export default function App() {
               ...teamConnections.map((conn, idx) => ({
                 ownerId: conn.ownerIdB,
                 fullName: conn.ownerNameB,
-                email: conn.ownerEmailB || `${conn.ownerIdB}@jadwalpro.id`,
+                email: conn.ownerEmailB || `${conn.ownerIdB}@buktikerja.id`,
                 roleLabel: conn.roleB || `Akun B #${idx + 1} (Partner Terhubung)`,
                 badgeColor: 'bg-emerald-600 text-white',
                 softBg: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -11667,7 +11967,11 @@ export default function App() {
                   a.type === 'hadir'
               );
               const accRegHours = accAtt.reduce(
-                (s, a) => s + (a.regularWorkHours ?? a.workDurationHours ?? 8),
+                (sum, record) =>
+                  sum +
+                  (Number(record.workDurationHours) ||
+                    Number(record.regularWorkHours) ||
+                    8),
                 0
               );
               const accOtHours = accAtt.reduce(
@@ -11783,22 +12087,8 @@ export default function App() {
                       </div>
                     </form>
 
-                    {/* Tombol Pintasan Simulasi Connect Partner Akun B Instan */}
+                    {/* Aksi tambahan laporan tim */}
                     <div className="lg:col-span-4 flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleConnectPartnerByOwnerId(
-                            undefined,
-                            'owner-partner-b',
-                            'Dimas Pratama (Akun B)'
-                          )
-                        }
-                        className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-300/40 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                        <span>+ Hubungkan Simulasi Akun B Instan</span>
-                      </button>
                       <button
                         type="button"
                         onClick={handlePrintReport}
@@ -11820,7 +12110,7 @@ export default function App() {
 
                     {teamConnections.length === 0 ? (
                       <span className="text-xs text-amber-200/90 italic">
-                        Belum ada Akun B yang terhubung. Masukkan Owner ID Akun B atau klik &ldquo;+ Hubungkan Simulasi Akun B Instan&rdquo; di atas.
+                        Belum ada Akun B yang terhubung. Masukkan Owner ID Akun B yang valid pada formulir di atas.
                       </span>
                     ) : (
                       teamConnections.map((conn) => (
@@ -15168,8 +15458,9 @@ export default function App() {
           {[
             { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
             { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
-            { tab: 'reminders' as const, label: 'Pengingat', icon: Bell },
             { tab: 'report' as const, label: 'Laporan', icon: FileSpreadsheet },
+            { tab: 'work_evidence' as const, label: 'Bukti Kerja', icon: Camera },
+            { tab: 'reminders' as const, label: 'Pengingat', icon: Bell },
           ].map((item) => (
             <button
               key={item.tab}
@@ -15523,14 +15814,7 @@ export default function App() {
                       >
                         <div
                           className="min-w-0 cursor-pointer flex-1"
-                          onClick={() => {
-                            setVoiceTranscript(memo.transcript);
-                            setVoiceSummaryResult({
-                              summary: memo.summary,
-                              keyPoints: memo.keyPoints || [],
-                              actionItems: memo.actionItems || [],
-                            });
-                          }}
+                          onClick={() => handleSelectVoiceMemo(memo)}
                         >
                           <div className="font-bold text-xs text-slate-900 truncate">
                             {memo.title}
@@ -15655,7 +15939,7 @@ export default function App() {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-sm text-white flex items-center gap-1.5">
-                    <span>Gemini AI JadwalPro</span>
+                    <span>Gemini AI BuktiKerja</span>
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
                   </h3>
                   <p className="text-[10px] text-indigo-200/90 font-mono">
@@ -15679,7 +15963,7 @@ export default function App() {
               <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-900 flex items-start gap-2">
                 <BrainCircuit className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                 <span>
-                  AI ini dikhususkan untuk asistensi alur kerja JadwalPro, pemecahan kendala tugas, dan tolak ukur presensi data proyek Anda.
+                  AI ini dikhususkan untuk asistensi alur kerja BuktiKerja, pemecahan kendala tugas, dan tolak ukur presensi data proyek Anda.
                 </span>
               </div>
 
@@ -16408,7 +16692,7 @@ export default function App() {
             {uniqueAppIconUrl ? (
               <img
                 src={uniqueAppIconUrl}
-                alt="JadwalPro Pulse Icon"
+                alt="BuktiKerja Pulse Icon"
                 className="w-10 h-10 rounded-full object-cover shadow-inner"
               />
             ) : (
@@ -16473,7 +16757,7 @@ export default function App() {
                   {uniqueAppIconUrl ? (
                     <img
                       src={uniqueAppIconUrl}
-                      alt="Ikon Unik JadwalPro Pulse"
+                      alt="Ikon Unik BuktiKerja Pulse"
                       className="w-full h-full rounded-[24px] object-cover"
                     />
                   ) : (
@@ -16508,7 +16792,7 @@ export default function App() {
                 Pasang Pintasan Aplikasi Mandiri
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed mt-1 max-w-sm">
-                Buka <strong>JadwalPro</strong> langsung dari <strong>Desktop, Taskbar, Dock Mac, atau Layar Utama HP</strong> dengan{' '}
+                Buka <strong>BuktiKerja</strong> langsung dari <strong>Desktop, Taskbar, Dock Mac, atau Layar Utama HP</strong> dengan{' '}
                 <span className="text-cyan-300 font-bold">Ikon Frekuensi Quantum Unik</span> &amp; jendela aplikasi penuh tanpa bar browser!
               </p>
             </div>
@@ -16579,7 +16863,7 @@ export default function App() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
-                    Memasang <strong>JadwalPro Pulse</strong> langsung ke daftar aplikasi Android dengan ikon frekuensi unik dan layar penuh tanpa address bar Chrome.
+                    Memasang <strong>BuktiKerja Pulse</strong> langsung ke daftar aplikasi Android dengan ikon frekuensi unik dan layar penuh tanpa address bar Chrome.
                   </p>
                 </>
               )}

@@ -266,7 +266,7 @@ export function SubscriptionModal({
     id: 'owner-admin',
     fullName: 'User',
     phone: '-',
-    email: 'user@jadwalpro.id',
+    email: 'user@buktikerja.id',
   };
 
   const subscription: SubscriptionInfo = rawSubscription || {
@@ -551,7 +551,7 @@ export function SubscriptionModal({
                     Mendukung BCA Mobile, Livin Mandiri, BRImo, BNI, GoPay, OVO, DANA, dan ShopeePay. Nominal otomatis terisi <strong>Rp 27.000</strong>.
                   </p>
                   <div className="text-[10px] font-mono text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg inline-block">
-                    NMID: ID2026JADWALPRO27000
+                    NMID: ID2026BUKTIKERJA27000
                   </div>
                 </div>
               </div>
@@ -693,7 +693,7 @@ export function SubscriptionPaywallGate({
     id: 'owner-admin',
     fullName: 'User',
     phone: '-',
-    email: 'user@jadwalpro.id',
+    email: 'user@buktikerja.id',
   };
 
   const handleUnlockWithPayment = () => {
@@ -745,7 +745,7 @@ export function SubscriptionPaywallGate({
                 Paket Berlangganan Bulanan
               </span>
               <span className="text-base font-black text-white">
-                JadwalPro Full Workspace + Team Connect
+                BuktiKerja Full Workspace + Team Connect
               </span>
               <span className="text-[11px] text-emerald-400 block mt-0.5">
                 ✓ Data kalender, presensi, laporan &amp; catatan Anda tetap aman tersimpan

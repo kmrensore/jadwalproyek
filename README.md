@@ -1,4 +1,4 @@
-# JadwalPro — Starter Project Vite + React + TypeScript + Supabase
+# BuktiKerja — Starter Project Vite + React + TypeScript + Supabase
 
 Paket starter project lengkap untuk aplikasi **Penjadwalan Proyek Bulanan & Catatan Harian** menggunakan **React 18**, **TypeScript**, **Tailwind CSS**, **Supabase**, dan siap di-deploy ke **Vercel**.
 

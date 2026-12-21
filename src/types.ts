@@ -244,6 +244,9 @@ export interface WorkAppraisalRecord {
   id: string;
   ownerId: string;
   ownerName: string;
+  projectId?: string | null;
+  evidenceFileUrl?: string;
+  evidenceFileName?: string;
   jobRole: string;
   jobRoleLabel: string;
   division: string;

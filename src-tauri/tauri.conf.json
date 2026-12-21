@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "JadwalPro",
+  "productName": "BuktiKerja",
   "version": "1.0.0",
-  "identifier": "com.jadwalpro.app",
+  "identifier": "com.buktikerja.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "JadwalPro — Penjadwalan & Absensi",
+        "title": "BuktiKerja — Penjadwalan & Absensi",
         "width": 1100,
         "height": 720,
         "resizable": true,
