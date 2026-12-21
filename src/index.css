@@ -151,3 +151,38 @@
     -webkit-tap-highlight-color: transparent;
   }
 }
+
+.mobile-bottom-nav-scroll {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  touch-action: pan-x;
+}
+
+.mobile-bottom-nav-scroll > button {
+  scroll-snap-align: start;
+  flex: 0 0 72px;
+}
+
+.mobile-bottom-nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-main-scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 639px) {
+  #root {
+    min-height: 100dvh;
+  }
+
+  main {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [class*="fixed"][class*="inset-0"] {
+    max-height: 100dvh;
+  }
+}

@@ -7141,7 +7141,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               </div>
 
               {/* Tombol Utama Clock In & Clock Out (1-Klik Langsung Masuk ke Supabase Seperti Awal) */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -7495,7 +7495,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </aside>
 
         {/* AREA KONTEN UTAMA (MAKSIMAL SAMPAI SUDUT KANAN) */}
-        <main className="flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+82px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+82px)] lg:p-6 lg:pb-6 space-y-5">
+        <main className="mobile-main-scroll flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+74px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+74px)] lg:p-6 lg:pb-6 space-y-5">
           {/* TAB 1: KALENDER JADWAL PROYEK */}
           {activeMainTab === 'calendar' && (
             <>
@@ -16054,7 +16054,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             onClick={() => setIsMobileMoreMenuOpen(false)}
             className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]"
           />
-          <div className="absolute left-3 right-3 bottom-[calc(env(safe-area-inset-bottom,0px)+86px)] rounded-3xl border border-slate-200 bg-white p-3 shadow-2xl">
+          <div className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+68px)] left-2 right-2 max-h-[calc(100dvh-150px)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl sm:left-auto sm:right-3 sm:w-[340px]">
             <div className="mb-2 flex items-center justify-between px-1">
               <div>
                 <div className="text-sm font-black text-slate-900">Fitur Lainnya</div>
@@ -16096,9 +16096,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
       <nav
         aria-label="Navigasi utama"
-        className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl"
+        className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur-xl"
       >
-        <div className="grid grid-cols-5">
+        <div className="flex items-stretch">
+          <div className="mobile-bottom-nav-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain px-1">
           {[
             { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
             { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
@@ -16113,7 +16114,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 setActiveMainTab(item.tab);
                 setIsMobileMoreMenuOpen(false);
               }}
-              className={`relative flex h-[62px] flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-bold transition-colors ${
+              className={`relative flex h-[58px] min-w-[72px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-bold transition-colors ${
                 activeMainTab === item.tab ? 'text-indigo-600' : 'text-slate-500'
               }`}
             >
@@ -16124,10 +16125,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               <span>{item.label}</span>
             </button>
           ))}
+          </div>
           <button
             type="button"
             onClick={() => setIsMobileMoreMenuOpen((open) => !open)}
-            className={`relative flex h-[62px] flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-bold ${
+            className={`relative flex h-[58px] w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-l border-slate-100 bg-white text-[10px] font-bold ${
               isMobileMoreMenuOpen || ['ai_performance', 'ideas', 'team_connect', 'voice_ai'].includes(activeMainTab)
                 ? 'text-indigo-600'
                 : 'text-slate-500'
