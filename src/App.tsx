@@ -6938,15 +6938,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </div>
 
         {/* BARIS 2: NAVIGASI TAB UTAMA (RAPI & PROPORSIONAL DI MOBILE 4x2, TABLET 4x2 / 8-KOLOM, DAN DESKTOP 8-KOLOM) */}
-        <div className="hidden lg:block w-full px-5 lg:px-7 py-1.5 bg-slate-50/90 border-t border-slate-200/80">
-          <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-9 gap-1 sm:gap-1.5">
+        <div className="hidden lg:block w-full bg-slate-50/90 border-t border-slate-200/80">
+          <div className="grid grid-cols-9 gap-0">
             <button
               type="button"
               onClick={() => setActiveMainTab('calendar')}
-              className={`order-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-1 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'calendar'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
@@ -6956,10 +6956,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('attendance')}
-              className={`order-2 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-2 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'attendance'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               <Timer className="w-3.5 h-3.5 shrink-0" />
@@ -6969,10 +6969,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('reminders')}
-              className={`order-5 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-5 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'reminders'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               <Bell className="w-3.5 h-3.5 shrink-0" />
@@ -6985,10 +6985,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('report')}
-              className={`order-3 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-3 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'report'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -6998,10 +6998,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('work_evidence')}
-              className={`order-4 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-4 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'work_evidence'
                   ? 'bg-violet-600 text-white shadow-xs'
-                  : 'bg-violet-50/90 text-violet-800 hover:bg-violet-100 border border-violet-200/80'
+                  : 'text-violet-800 hover:bg-violet-100'
               }`}
             >
               <Camera className="w-3.5 h-3.5 shrink-0" />
@@ -7011,10 +7011,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('ai_performance')}
-              className={`order-6 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-6 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'ai_performance'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               <BrainCircuit className="w-3.5 h-3.5 shrink-0" />
@@ -7024,10 +7024,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('ideas')}
-              className={`order-7 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-7 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'ideas'
                   ? 'bg-amber-500 text-white shadow-xs'
-                  : 'bg-amber-50/90 text-amber-900 hover:bg-amber-100 border border-amber-200/80'
+                  : 'text-amber-900 hover:bg-amber-100'
               }`}
             >
               <Lightbulb className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'ideas' ? 'text-white' : 'text-amber-500'}`} />
@@ -7037,10 +7037,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('team_connect')}
-              className={`order-8 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-8 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'team_connect'
                   ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-emerald-50/90 text-emerald-900 hover:bg-emerald-100 border border-emerald-200/80'
+                  : 'text-emerald-900 hover:bg-emerald-100'
               }`}
             >
               <Users className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'team_connect' ? 'text-white' : 'text-emerald-600'}`} />
@@ -7050,10 +7050,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('voice_ai')}
-              className={`order-9 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-9 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'voice_ai'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-indigo-50/80 text-indigo-800 hover:bg-indigo-100 border border-indigo-200/70'
+                  : 'text-indigo-800 hover:bg-indigo-100'
               }`}
             >
               <Mic className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'voice_ai' ? 'text-white' : 'text-indigo-600'}`} />
@@ -7611,24 +7611,24 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               </section>
 
               {/* TOOLBAR */}
-              <section className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                <div className="flex items-center justify-between sm:justify-start gap-2">
-                  <div className="flex items-center bg-slate-100 rounded-xl p-1">
+              <section className="bg-white p-2 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2 sm:gap-3">
+                <div className="flex w-full xl:w-auto items-center justify-between gap-1.5 sm:gap-2">
+                  <div className="flex min-w-0 flex-1 sm:flex-initial items-center justify-between bg-slate-100 rounded-lg sm:rounded-xl p-0.5 sm:p-1">
                     <button
                       type="button"
                       onClick={handlePrevMonth}
-                      className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white transition-colors"
+                      className="p-1.5 sm:p-1.5 rounded-md sm:rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white transition-colors"
                       aria-label="Bulan sebelumnya"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <span className="px-3 text-sm sm:text-base font-bold text-slate-900 min-w-[145px] text-center">
+                    <span className="px-1.5 sm:px-3 text-xs sm:text-base font-bold text-slate-900 min-w-0 sm:min-w-[145px] text-center truncate">
                       {INDONESIAN_MONTHS[currentMonth]} {currentYear}
                     </span>
                     <button
                       type="button"
                       onClick={handleNextMonth}
-                      className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white transition-colors"
+                      className="p-1.5 sm:p-1.5 rounded-md sm:rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white transition-colors"
                       aria-label="Bulan berikutnya"
                     >
                       <ChevronRight className="w-4 h-4" />
@@ -7638,21 +7638,21 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   <button
                     type="button"
                     onClick={handleGoToToday}
-                    className="px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 transition-colors"
+                    className="shrink-0 px-2.5 sm:px-3 py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-sm font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 transition-colors"
                   >
                     Hari ini
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 sm:flex-initial sm:w-56">
+                <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
+                  <div className="relative col-span-2 sm:col-span-1 sm:w-56">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Cari tugas, program, catatan..."
-                      className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      placeholder="Cari tugas..."
+                      className="w-full h-9 sm:h-auto pl-8 sm:pl-9 pr-8 py-1.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     />
                     {searchQuery && (
                       <button
@@ -7665,16 +7665,16 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     )}
                   </div>
 
-                  <div className="relative">
+                  <div className="relative min-w-0">
                     <Users className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <select
                       value={ownerFilter}
                       onChange={(e) => setOwnerFilter(e.target.value)}
-                      className="pl-8 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      className="w-full h-9 sm:h-auto pl-8 pr-7 py-1.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-xl text-[11px] sm:text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     >
-                      <option value="MINE">Pekerjaan Saya ({currentUser.fullName})</option>
+                      <option value="MINE">Pekerjaan Saya</option>
                       {uniqueOwners.filter((o) => o.id !== currentUser.id && o.id !== 'owner-demo-1').length > 0 && (
-                        <option value="ALL">Semua Anggota Tim</option>
+                        <option value="ALL">Semua Anggota</option>
                       )}
                       {uniqueOwners
                         .filter((o) => o.id !== currentUser.id && o.id !== 'owner-demo-1')
@@ -7686,14 +7686,14 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     </select>
                   </div>
 
-                  <div className="relative">
+                  <div className="relative min-w-0">
                     <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <select
                       value={statusFilter}
                       onChange={(e) =>
                         setStatusFilter(e.target.value as 'ALL' | EntryStatus | 'OVERDUE')
                       }
-                      className="pl-8 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                      className="w-full h-9 sm:h-auto pl-8 pr-7 py-1.5 sm:py-2 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-xl text-[11px] sm:text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                     >
                       <option value="ALL">Semua Status</option>
                       <option value="belum_mulai">Belum mulai</option>
@@ -7703,11 +7703,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     </select>
                   </div>
 
-                  <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+                  <div className="col-span-2 sm:col-span-1 grid grid-cols-2 sm:inline-flex bg-slate-100 p-0.5 sm:p-1 rounded-lg sm:rounded-xl">
                     <button
                       type="button"
                       onClick={() => setViewMode('calendar')}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                      className={`inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-md sm:rounded-lg text-[11px] sm:text-sm font-semibold transition-all ${
                         viewMode === 'calendar'
                           ? 'bg-white text-slate-900 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -7719,7 +7719,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     <button
                       type="button"
                       onClick={() => setViewMode('list')}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                      className={`inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-md sm:rounded-lg text-[11px] sm:text-sm font-semibold transition-all ${
                         viewMode === 'list'
                           ? 'bg-white text-slate-900 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -16096,10 +16096,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
       <nav
         aria-label="Navigasi utama"
-        className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur-xl"
+        className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
         <div className="flex items-stretch">
-          <div className="mobile-bottom-nav-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain px-1">
+          <div className="mobile-bottom-nav-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain">
           {[
             { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
             { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
@@ -16114,7 +16114,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 setActiveMainTab(item.tab);
                 setIsMobileMoreMenuOpen(false);
               }}
-              className={`relative flex h-[58px] min-w-[72px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-bold transition-colors ${
+              className={`relative flex h-[58px] min-w-[72px] flex-col items-center justify-center gap-1 px-1 text-[10px] font-bold transition-colors ${
                 activeMainTab === item.tab ? 'text-indigo-600' : 'text-slate-500'
               }`}
             >
