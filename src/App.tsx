@@ -7788,7 +7788,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </aside>
 
         {/* AREA KONTEN UTAMA (MAKSIMAL SAMPAI SUDUT KANAN) */}
-        <main className="mobile-main-scroll flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+74px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+74px)] lg:p-6 lg:pb-6 space-y-5 bg-[radial-gradient(circle_at_top_left,rgba(99,102,241,0.035),transparent_28rem)]">
+        <main className="mobile-main-scroll flex-1 h-full overflow-x-hidden overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+74px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+74px)] lg:p-6 lg:pb-6 space-y-5 bg-[radial-gradient(circle_at_top_left,rgba(99,102,241,0.035),transparent_28rem)]">
           {/* TAB 1: KALENDER JADWAL PROYEK */}
           {activeMainTab === 'calendar' && (
             <>
@@ -7904,7 +7904,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               </section>
 
               {/* TOOLBAR */}
-              <section className="bg-white p-2 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2 sm:gap-3">
+              <section className="w-full min-w-0 bg-white p-2 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2 sm:gap-3">
                 <div className="flex w-full xl:w-auto items-center justify-between gap-1.5 sm:gap-2">
                   <div className="flex min-w-0 flex-1 sm:flex-initial items-center justify-between bg-slate-100 rounded-lg sm:rounded-xl p-0.5 sm:p-1">
                     <button
@@ -8027,13 +8027,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
               {/* GRID KALENDER */}
               {viewMode === 'calendar' ? (
-                <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                  <div className="grid grid-cols-5 sm:grid-cols-7 border-b border-slate-200 bg-slate-50/80">
+                <section className="w-full min-w-0 max-w-full bg-white rounded-xl sm:rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                  <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
                     {INDONESIAN_DAYS_SHORT.map((dayName, idx) => (
                       <div
                         key={dayName}
-                        className={`py-2.5 text-center text-xs font-bold uppercase tracking-wider ${
-                          idx >= 5 ? 'hidden sm:block text-rose-500' : 'text-slate-600'
+                        className={`py-2 text-center text-[9px] sm:text-xs font-bold uppercase tracking-tight sm:tracking-wider ${
+                          idx >= 5 ? 'text-rose-500' : 'text-slate-600'
                         }`}
                       >
                         {dayName}
@@ -8041,7 +8041,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-5 sm:grid-cols-7 divide-x divide-y divide-slate-200">
+                  <div className="grid grid-cols-7 divide-x divide-y divide-slate-200">
                     {calendarCells.map((cell, cellIdx) => {
                       const dayEntries = entriesByDate[cell.dateStr] || [];
                       const dayReminders = remindersByDate[cell.dateStr] || [];
@@ -8090,7 +8090,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                               setDraggedCalendarItem(null);
                             }
                           }}
-                          className={`${isMobileWeekendCol ? 'hidden sm:flex' : 'flex'} min-h-[108px] sm:min-h-[132px] p-1.5 sm:p-2 transition-all cursor-pointer flex-col justify-between group ${
+                          className={`relative flex min-w-0 min-h-[82px] sm:min-h-[132px] p-0.5 sm:p-2 transition-all cursor-pointer flex-col justify-between group overflow-hidden ${
                             !cell.isCurrentMonth ? 'bg-slate-50/60 text-slate-400' : 'bg-white'
                           } ${
                             isDragTarget
@@ -8102,7 +8102,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         >
                           <div className="flex items-center justify-between mb-1">
                             <span
-                              className={`inline-flex items-center justify-center text-xs sm:text-sm font-semibold w-6 h-6 sm:w-7 sm:h-7 rounded-full transition-colors ${
+                              className={`inline-flex items-center justify-center text-[10px] sm:text-sm font-semibold w-5 h-5 sm:w-7 sm:h-7 rounded-full transition-colors ${
                                 isToday
                                   ? 'bg-indigo-600 text-white font-bold shadow-sm'
                                   : isTanggalMerah
@@ -8165,7 +8165,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           <div className="space-y-1 flex-1">
                             {holiday && (
                               <div
-                                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold truncate border ${
+                                className={`hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold truncate border ${
                                   holiday.isHoliday
                                     ? 'bg-rose-50 text-rose-700 border-rose-200'
                                     : 'bg-amber-50 text-amber-700 border-amber-200'
@@ -8185,7 +8185,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                   e.stopPropagation();
                                   openEditReminderModal(rem);
                                 }}
-                                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold truncate border transition-transform hover:scale-[1.02] ${
+                                className={`hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold truncate border transition-transform hover:scale-[1.02] ${
                                   rem.isActive
                                     ? 'bg-amber-50 text-amber-900 border-amber-300/80 shadow-2xs hover:bg-amber-100'
                                     : 'bg-slate-100 text-slate-500 border-slate-200 line-through opacity-70'
@@ -8247,7 +8247,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                     setDraggedCalendarItem(null);
                                     setDragOverCalendarDate(null);
                                   }}
-                                  className={`relative rounded-lg p-1.5 text-[10px] border-l-4 border transition-all cursor-grab active:cursor-grabbing shadow-2xs hover:shadow-sm ${
+                                  className={`relative min-w-0 rounded-md sm:rounded-lg p-0.5 sm:p-1.5 text-[8px] sm:text-[10px] border-l-2 sm:border-l-4 border transition-all cursor-grab active:cursor-grabbing shadow-2xs hover:shadow-sm ${
                                     isBeingDragged ? 'opacity-50 scale-95 ring-2 ring-indigo-500' : ''
                                   } ${
                                     isTertunda
@@ -8268,7 +8268,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                   {/* Baris Atas Kotak Project: Badge Nama Project + Tombol Hapus Tanggal Ini */}
                                   <div className="flex items-center justify-between gap-1 mb-0.5">
                                     <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-black text-white truncate max-w-[115px] shadow-2xs"
+                                      className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-black text-white truncate max-w-[115px] shadow-2xs"
                                       style={{ backgroundColor: chipColor }}
                                     >
                                       <span className="truncate">{proj ? proj.name : 'UMUM'}</span>
@@ -8285,7 +8285,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                             : { entryId: entry.id, dateStr: cell.dateStr }
                                         );
                                       }}
-                                      className={`text-[8.5px] font-extrabold px-1.5 py-0.2 rounded border transition-transform hover:scale-105 cursor-pointer shrink-0 ${
+                                      className={`ml-auto max-w-full truncate text-[7.5px] sm:text-[8.5px] font-extrabold px-1 py-0.2 sm:px-1.5 rounded border transition-transform hover:scale-105 cursor-pointer shrink-0 ${
                                         dayView?.badgeClass || 'bg-slate-100 text-slate-700 border-slate-300'
                                       }`}
                                       title="Klik untuk ubah status (Belum Mulai / Berjalan / Selesai / Revisi / Tunda)"
@@ -8296,7 +8296,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                                   {/* Baris Bawah Kotak Project: Nama Pekerjaan (Coretan garis lurus jika berstatus Selesai) */}
                                   <div
-                                    className={`font-bold text-[10.5px] truncate leading-snug transition-all ${
+                                    className={`font-bold text-[8.5px] sm:text-[10.5px] truncate leading-tight sm:leading-snug transition-all ${
                                       isSelesai
                                         ? 'line-through decoration-2 decoration-emerald-700/85 text-slate-400'
                                         : 'text-slate-900'
@@ -8309,7 +8309,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                   {isMenuOpen && (
                                     <div
                                       onClick={(ev) => ev.stopPropagation()}
-                                      className="absolute left-0 right-0 top-full mt-1 z-40 bg-slate-900 text-white rounded-xl p-1.5 shadow-xl border border-slate-700 space-y-1 animate-in fade-in zoom-in-95 duration-100"
+                                      className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom,0px)+66px)] z-[60] rounded-2xl border border-slate-700 bg-slate-900 p-2 text-white shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:right-0 sm:top-full sm:mt-1 sm:rounded-xl sm:p-1.5"
                                     >
                                       <div className="flex items-center justify-between px-1 pb-0.5 border-b border-slate-700/80 text-[8.5px] text-slate-300 font-bold">
                                         <span>Ubah Status Tgl {cell.dayNumber}:</span>
