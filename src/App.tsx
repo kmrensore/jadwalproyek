@@ -1384,10 +1384,10 @@ export default function App() {
     return { year: y || 2026, month: (m || 11) - 1 };
   }, [todayStr]);
 
-  // Tab Navigasi Utama: 'calendar' | 'attendance' | 'reminders' | 'report' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
+  // Tab Navigasi Utama: 'calendar' | 'attendance' | 'reminders' | 'report' | 'work_evidence' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
   const [activeMainTab, setActiveMainTab] = useState<
     'calendar' | 'attendance' | 'reminders' | 'report' | 'work_evidence' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
-  >('calendar');
+  >('work_evidence');
 
   // State User & Auth (Auto-login membaca sesi tersimpan langsung saat inisialisasi)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
@@ -6787,7 +6787,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
   const activeSelectedProjectInDrawer = entryProjectId ? projectMap[entryProjectId] : null;
 
   return (
-    <div className="h-screen w-full bg-slate-50 text-slate-900 flex flex-col font-sans print:bg-white overflow-hidden">
+    <div className="h-screen w-full bg-[#f7f8fc] text-slate-900 flex flex-col font-sans print:bg-white overflow-hidden">
       {/* Toast Notification */}
       {toastMessage && (
         <div
@@ -6847,7 +6847,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       )}
 
       {/* Top Navigation Bar: Tata Letak 2-Baris Proporsional & Responsif (Mobile, Tablet & Desktop) */}
-      <header className="shrink-0 z-30 bg-white border-b border-slate-200/90 print:hidden shadow-xs">
+      <header className="shrink-0 z-30 bg-white/95 backdrop-blur-xl border-b border-slate-200/90 print:hidden shadow-sm">
         {/* BARIS 1: BRAND LOGO, BADGE LANGGANAN, DIKTE AI, PROFIL & KELUAR */}
         <div className="w-full px-3 sm:px-5 lg:px-7 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
           {/* Kiri: Tombol Menu Sidebar (Mobile/Tablet) & Brand BuktiKerja */}
@@ -6943,7 +6943,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('calendar')}
-              className={`order-1 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-2 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'calendar'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -6956,7 +6956,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('attendance')}
-              className={`order-2 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-3 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'attendance'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -6985,7 +6985,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('report')}
-              className={`order-3 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-4 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'report'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -6998,7 +6998,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             <button
               type="button"
               onClick={() => setActiveMainTab('work_evidence')}
-              className={`order-4 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
+              className={`order-1 flex items-center justify-center gap-1.5 h-12 px-2 text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
                 activeMainTab === 'work_evidence'
                   ? 'bg-violet-600 text-white shadow-xs'
                   : 'text-violet-800 hover:bg-violet-100'
@@ -7467,7 +7467,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </aside>
 
         {/* AREA KONTEN UTAMA (MAKSIMAL SAMPAI SUDUT KANAN) */}
-        <main className="mobile-main-scroll flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+74px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+74px)] lg:p-6 lg:pb-6 space-y-5">
+        <main className="mobile-main-scroll flex-1 h-full overflow-y-auto min-w-0 p-3 pb-[calc(env(safe-area-inset-bottom,0px)+74px)] sm:p-5 sm:pb-[calc(env(safe-area-inset-bottom,0px)+74px)] lg:p-6 lg:pb-6 space-y-5 bg-[radial-gradient(circle_at_top_left,rgba(99,102,241,0.035),transparent_28rem)]">
           {/* TAB 1: KALENDER JADWAL PROYEK */}
           {activeMainTab === 'calendar' && (
             <>
@@ -10282,64 +10282,87 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
           {activeMainTab === 'work_evidence' && (
             <div className="space-y-5">
               {!workEvidenceProfile ? (
-                <div className="mx-auto max-w-3xl rounded-3xl border border-violet-200 bg-white p-5 shadow-xl sm:p-8">
-                  <div className="mb-6 text-center">
-                    <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-violet-600">
-                      <Sparkles className="h-6 w-6" />
+                <div className="mx-auto max-w-5xl overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_18px_50px_-24px_rgba(15,23,42,0.28)]">
+                  <div className="grid lg:grid-cols-[0.72fr_1.28fr]">
+                    <div className="relative overflow-hidden bg-slate-950 p-6 text-white sm:p-8">
+                      <div className="absolute -right-16 -top-16 h-44 w-44 rounded-full bg-violet-500/20 blur-3xl" />
+                      <div className="absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-indigo-500/20 blur-3xl" />
+                      <div className="relative">
+                        <div className="mb-5 grid h-11 w-11 place-items-center rounded-2xl border border-white/10 bg-white/10 text-violet-200">
+                          <Camera className="h-5 w-5" />
+                        </div>
+                        <p className="text-[10px] font-black uppercase tracking-[0.22em] text-violet-300">Mulai sekarang</p>
+                        <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Bangun dashboard bukti kerja</h2>
+                        <p className="mt-3 max-w-sm text-sm leading-relaxed text-slate-300">
+                          Ceritakan pekerjaan Anda sekali saja. Gemini akan menyiapkan kolom, metrik, dan analisis yang relevan.
+                        </p>
+                        <div className="mt-7 space-y-3">
+                          {[
+                            ['1', 'Pilih divisi'],
+                            ['2', 'Jelaskan output'],
+                            ['3', 'Mulai mencatat bukti'],
+                          ].map(([step, label]) => (
+                            <div key={step} className="flex items-center gap-3 text-xs font-bold text-slate-200">
+                              <span className="grid h-7 w-7 place-items-center rounded-full border border-violet-300/30 bg-violet-400/10 text-violet-200">
+                                {step}
+                              </span>
+                              {label}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                    <h2 className="text-xl font-black text-slate-900">Atur Dashboard Bukti Kerja</h2>
-                    <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-slate-500 sm:text-sm">
-                      Isi satu kali agar Gemini AI menyesuaikan layout, metrik, dan analisis dengan divisi Anda.
-                    </p>
-                  </div>
-                  <div className="space-y-4">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Divisi kerja</label>
-                      <select
-                        value={evidenceSetupDivision}
-                        onChange={(event) => setEvidenceSetupDivision(event.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                      >
-                        <option value="">Pilih divisi</option>
-                        <option value="Sosial Media & Konten Kreatif">Sosial Media & Konten Kreatif</option>
-                        <option value="Sales & Business Development">Sales & Business Development</option>
-                        <option value="Lapangan & Operasional">Lapangan & Operasional</option>
-                        <option value="Teknologi & Software">Teknologi & Software</option>
-                        <option value="Administrasi & Operasional Kantor">Administrasi & Operasional Kantor</option>
-                        <option value="Divisi Kustom">Divisi Kustom</option>
-                      </select>
+                    <div className="p-5 sm:p-8">
+                      <div className="space-y-4">
+                        <div>
+                          <label className="mb-2 block text-xs font-black text-slate-700">Divisi kerja</label>
+                          <select
+                            value={evidenceSetupDivision}
+                            onChange={(event) => setEvidenceSetupDivision(event.target.value)}
+                            className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
+                          >
+                            <option value="">Pilih divisi</option>
+                            <option value="Sosial Media & Konten Kreatif">Sosial Media & Konten Kreatif</option>
+                            <option value="Sales & Business Development">Sales & Business Development</option>
+                            <option value="Lapangan & Operasional">Lapangan & Operasional</option>
+                            <option value="Teknologi & Software">Teknologi & Software</option>
+                            <option value="Administrasi & Operasional Kantor">Administrasi & Operasional Kantor</option>
+                            <option value="Divisi Kustom">Divisi Kustom</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-2 block text-xs font-black text-slate-700">Nama divisi atau jabatan</label>
+                          <input
+                            value={evidenceSetupRole}
+                            onChange={(event) => setEvidenceSetupRole(event.target.value)}
+                            placeholder="Contoh: Tim Social Media atau Sales Executive"
+                            className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-2 block text-xs font-black text-slate-700">Output pekerjaan yang perlu dibuktikan</label>
+                          <textarea
+                            rows={4}
+                            value={evidenceSetupOutput}
+                            onChange={(event) => setEvidenceSetupOutput(event.target.value)}
+                            placeholder="Contoh: mencatat konten publikasi, views, engagement, retention, dan tautan aktif"
+                            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void generateWorkEvidenceLayout()}
+                          disabled={isGeneratingEvidenceLayout}
+                          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-black text-white shadow-lg shadow-slate-900/10 transition hover:bg-violet-700 active:scale-[0.99] disabled:opacity-50"
+                        >
+                          {isGeneratingEvidenceLayout ? <BrainCircuit className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
+                          <span>{isGeneratingEvidenceLayout ? 'Gemini sedang menyusun...' : 'Buat Dashboard Bukti Kerja'}</span>
+                        </button>
+                        <p className="text-center text-[10px] leading-relaxed text-slate-400">
+                          Konfigurasi tersimpan otomatis dan tidak ditanyakan kembali.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Nama divisi atau jabatan</label>
-                      <input
-                        value={evidenceSetupRole}
-                        onChange={(event) => setEvidenceSetupRole(event.target.value)}
-                        placeholder="Contoh: Tim Social Media, Sales Executive, Site Supervisor"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-bold text-slate-700">Keterangan output pekerjaan</label>
-                      <textarea
-                        rows={4}
-                        value={evidenceSetupOutput}
-                        onChange={(event) => setEvidenceSetupOutput(event.target.value)}
-                        placeholder="Contoh: mencatat video yang dipublikasikan, performa views, engagement, retention, serta tautan aktif"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm leading-relaxed text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void generateWorkEvidenceLayout()}
-                      disabled={isGeneratingEvidenceLayout}
-                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-3.5 text-sm font-black text-white shadow-lg shadow-violet-500/20 disabled:opacity-50"
-                    >
-                      {isGeneratingEvidenceLayout ? <BrainCircuit className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
-                      <span>{isGeneratingEvidenceLayout ? 'Gemini sedang menyusun dashboard...' : 'Generate Dashboard Bukti Kerja'}</span>
-                    </button>
-                    <p className="text-center text-[10px] text-slate-400">
-                      Konfigurasi ini disimpan ke akun Anda dan tidak diminta kembali setelah berhasil dibuat.
-                    </p>
                   </div>
                 </div>
               ) : (
@@ -16062,10 +16085,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         <div className="flex items-stretch">
           <div className="mobile-bottom-nav-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain">
           {[
+            { tab: 'work_evidence' as const, label: 'Bukti Kerja', icon: Camera },
             { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
             { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
             { tab: 'report' as const, label: 'Laporan', icon: FileSpreadsheet },
-            { tab: 'work_evidence' as const, label: 'Bukti Kerja', icon: Camera },
             { tab: 'reminders' as const, label: 'Pengingat', icon: Bell },
           ].map((item) => (
             <button
