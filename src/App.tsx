@@ -9566,7 +9566,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       const chartH = height - padTop - padBottom;
 
                       return (
-                        <div className="space-y-3">
+                        <div className="order-5 space-y-3">
                           <div className="w-full">
                             <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none font-sans">
                               {[0, 0.5, 1].map((ratio, i) => {
@@ -9920,7 +9920,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 </div>
 
                 {/* 3 Kartu Metrik Utama */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="order-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-gradient-to-br from-indigo-600 to-indigo-800 text-white flex flex-col justify-between">
                     <div>
                       <span className="text-xs font-semibold text-indigo-200 uppercase tracking-wider">
@@ -10140,7 +10140,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 </div>
 
                 {/* Ringkasan Kehadiran */}
-                <div className="space-y-3">
+                <div className="order-7 space-y-3">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <CalendarCheck2 className="w-4 h-4 text-indigo-600" />
                     <span>2. Rincian Disiplin &amp; Kehadiran</span>
@@ -10174,7 +10174,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 </div>
 
                 {/* 3. Tolak Ukur Aturan Kerja & Kepatuhan */}
-                <div className="space-y-3">
+                <div className="order-7 space-y-3">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-indigo-600" />
                     <span>3. Tolak Ukur Aturan Kerja &amp; Kepatuhan Kebijakan</span>
@@ -10204,7 +10204,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 </div>
 
                 {/* Log Tugas Rinci */}
-                <div className="space-y-3">
+                <div className="order-6 space-y-3">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <FileText className="w-4 h-4 text-indigo-600" />
                     <span>4. Log Rincian Pekerjaan Terkelompok per Proyek ({reportData.userEntries.length} Item)</span>
@@ -10516,7 +10516,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                 {/* Lembar Tanda Tangan */}
                 {/* AGENT AI GEMINI ASSISTANT DENGAN LOGO BUKTIKERJA */}
-                  <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white border border-indigo-800/40 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
+                  <div className="order-8 p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white border border-indigo-800/40 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
                     <div className="flex items-center gap-3.5">
                       <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-amber-400 p-0.5 shadow-lg shrink-0 flex items-center justify-center">
                         <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
@@ -17423,10 +17423,23 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   </div>
 
                   {popupEntries.length === 0 ? (
-                    <div className="py-8 bg-white rounded-2xl border border-dashed border-slate-200 text-center space-y-1.5">
-                      <CalendarIcon className="w-7 h-7 text-slate-300 mx-auto" />
-                      <p className="text-xs text-slate-500">
-                        Belum ada pekerjaan aktif pada tanggal ini. Tambahkan di atas atau panggil proyek revisi/tertunda di bawah.
+                    <div className="flex min-h-32 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-indigo-200 bg-white px-5 py-6 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = calendarPreviewDate;
+                          setCalendarPreviewDate(null);
+                          openDayDrawer(target);
+                        }}
+                        className="group grid h-14 w-14 place-items-center rounded-full bg-indigo-600 text-white shadow-lg shadow-indigo-200 transition-all hover:scale-105 hover:bg-indigo-700 active:scale-95"
+                        aria-label="Tambah catatan atau pekerjaan pada tanggal ini"
+                        title="Tambah pekerjaan / catatan"
+                      >
+                        <Plus className="h-7 w-7 transition-transform group-hover:rotate-90" />
+                      </button>
+                      <p className="mt-3 text-xs font-bold text-slate-700">Belum ada pekerjaan pada tanggal ini</p>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Tekan tombol + untuk menambah pekerjaan atau catatan harian
                       </p>
                     </div>
                   ) : (
