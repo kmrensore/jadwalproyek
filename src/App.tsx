@@ -285,6 +285,7 @@ function formatDateShortIndo(dateStr: string): string {
 export interface HolidayInfo {
   name: string;
   isHoliday: boolean; // true = Tanggal Merah / Libur Resmi Nasional, false = Hari Besar Nasional Non-Libur
+  isJointLeave?: boolean;
 }
 
 const FIXED_ANNUAL_HOLIDAYS: Record<string, HolidayInfo> = {
@@ -370,6 +371,59 @@ function getHolidayInfo(dateStr: string): HolidayInfo | null {
     return FIXED_ANNUAL_HOLIDAYS[mmDd];
   }
   return null;
+}
+
+const JOINT_LEAVE_DATES: Record<string, string> = {
+  '2025-01-27': 'Cuti Bersama Tahun Baru Imlek',
+  '2025-03-28': 'Cuti Bersama Hari Raya Nyepi',
+  '2025-04-02': 'Cuti Bersama Idul Fitri',
+  '2025-04-07': 'Cuti Bersama Idul Fitri',
+  '2025-04-18': 'Cuti Bersama Wafat Yesus Kristus',
+  '2025-05-13': 'Cuti Bersama Hari Raya Waisak',
+  '2025-05-30': 'Cuti Bersama Hari Raya Idul Adha',
+  '2025-06-09': 'Cuti Bersama Tahun Baru Islam',
+  '2025-12-24': 'Cuti Bersama Hari Raya Natal',
+  '2025-12-26': 'Cuti Bersama Hari Raya Natal',
+  '2026-02-16': 'Cuti Bersama Tahun Baru Imlek',
+  '2026-03-23': 'Cuti Bersama Hari Raya Idul Fitri',
+  '2026-04-24': 'Cuti Bersama Wafat Yesus Kristus',
+  '2026-05-15': 'Cuti Bersama Hari Raya Waisak',
+  '2026-12-24': 'Cuti Bersama Hari Raya Natal',
+  '2026-12-31': 'Cuti Bersama Tahun Baru',
+  '2027-02-07': 'Cuti Bersama Tahun Baru Imlek',
+  '2027-03-10': 'Cuti Bersama Hari Raya Idul Fitri',
+  '2027-03-11': 'Cuti Bersama Hari Raya Idul Fitri',
+  '2027-03-29': 'Cuti Bersama Hari Raya Nyepi',
+  '2027-04-26': 'Cuti Bersama Wafat Yesus Kristus',
+  '2027-05-12': 'Cuti Bersama Hari Raya Waisak',
+  '2027-06-07': 'Cuti Bersama Tahun Baru Islam',
+  '2027-12-24': 'Cuti Bersama Hari Raya Natal',
+};
+
+function getJointLeaveName(dateStr: string): string | null {
+  return JOINT_LEAVE_DATES[dateStr] || null;
+}
+
+function getTargetWorkDayCount(startDateStr: string, endDateStr: string, policy: WorkPolicy): number {
+  if (!startDateStr || !endDateStr) return 0;
+  const start = new Date(startDateStr + 'T00:00:00');
+  const end = new Date(endDateStr + 'T00:00:00');
+  if (end < start) return 0;
+
+  let count = 0;
+  const cursor = new Date(start);
+  while (cursor <= end) {
+    const dateStr = toDateStr(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
+    const dayOfWeek = cursor.getDay();
+    const isWeekend = dayOfWeek === 0 || (policy.workDaysPerWeek <= 5 && dayOfWeek === 6);
+    const holiday = getHolidayInfo(dateStr);
+    const isNationalHoliday = policy.excludeNationalHolidaysInTarget && Boolean(holiday?.isHoliday);
+    const isJointLeave = policy.excludeJointLeaveInTarget && Boolean(getJointLeaveName(dateStr));
+
+    if (!isWeekend && !isNationalHoliday && !isJointLeave) count += 1;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
 }
 
 // ============================================================================
@@ -1574,6 +1628,8 @@ export default function App() {
 
   // State Galeri Foto Bukti Absensi di Laporan
   const [isPhotoGalleryModalOpen, setIsPhotoGalleryModalOpen] = useState<boolean>(false);
+  const [isReportPreviewOpen, setIsReportPreviewOpen] = useState<boolean>(false);
+  const reportPreviewMountRef = useRef<HTMLDivElement | null>(null);
   const [selectedPreviewPhoto, setSelectedPreviewPhoto] = useState<{
     url: string;
     title: string;
@@ -1598,6 +1654,12 @@ export default function App() {
   const [policyLeaveResetInput, setPolicyLeaveResetInput] = useState<string>(workPolicy.leaveResetDate || '01-01');
   const [policyThresholdInput, setPolicyThresholdInput] = useState<number>(workPolicy.earlyOvertimeThresholdMinutes || 60);
   const [policyLateOtThresholdInput, setPolicyLateOtThresholdInput] = useState<number>(workPolicy.lateOvertimeThresholdMinutes !== undefined ? workPolicy.lateOvertimeThresholdMinutes : 30);
+  const [policyExcludeNationalInput, setPolicyExcludeNationalInput] = useState<boolean>(
+    workPolicy.excludeNationalHolidaysInTarget !== false
+  );
+  const [policyExcludeJointLeaveInput, setPolicyExcludeJointLeaveInput] = useState<boolean>(
+    workPolicy.excludeJointLeaveInTarget !== false
+  );
 
   // State Pop-up Interaktif Konfirmasi Presensi (Clock In Lembur/Terlambat & Clock Out Lembur Sore/Malam)
   const [attConfirmModal, setAttConfirmModal] = useState<{
@@ -3175,6 +3237,11 @@ export default function App() {
     const totalIzin = userAttendance.filter((a) => a.type === 'izin').length;
     const totalCuti = userAttendance.filter((a) => a.type === 'cuti').length;
     const totalSakit = userAttendance.filter((a) => a.type === 'sakit').length;
+    const totalDinasLuarKota = userAttendance.filter((a) =>
+      /dinas|luar kota|out.?of.?town|perjalanan kerja|tugas luar/i.test(
+        `${a.notes || ''} ${a.leaveReason || ''} ${a.lateReason || ''}`
+      )
+    ).length;
     const totalHours = userAttendance
       .filter((a) => a.type === 'hadir')
       .reduce((acc, curr) => acc + (curr.workDurationHours || 0), 0);
@@ -3188,7 +3255,8 @@ export default function App() {
       .filter((a) => a.type === 'hadir')
       .reduce((acc, curr) => acc + (curr.overtimeHours || 0), 0);
 
-    const targetPeriodHours = Math.round(totalHadir * (workPolicy.targetDailyWorkHours || 8.0));
+    const targetWorkDayCount = getTargetWorkDayCount(reportStartDate, reportEndDate, workPolicy);
+    const targetPeriodHours = Math.round(targetWorkDayCount * (workPolicy.targetDailyWorkHours || 8.0));
 
     // Filter entri tugas berdasarkan rentang tanggal kustom (startDate s/d endDate)
     const userEntries = entries.filter((e) => {
@@ -3419,11 +3487,13 @@ export default function App() {
       totalIzin,
       totalCuti,
       totalSakit,
+      totalDinasLuarKota,
       totalHours: totalHours.toFixed(1),
       avgHours,
       totalRegularHours: totalRegularHours.toFixed(1),
       totalOvertimeHours: totalOvertimeHours.toFixed(1),
       targetPeriodHours,
+      targetWorkDayCount,
       totalTasks,
       finishedTasks,
       inProgressTasks,
@@ -3445,6 +3515,7 @@ export default function App() {
     todayStr,
     projects,
     currentUser,
+    workPolicy,
   ]);
 
   const calendarCells = useMemo(() => {
@@ -6410,6 +6481,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
   const [aiReportLang, setAiReportLang] = useState<'id' | 'en'>('id');
   const [aiReportHighlightMode, setAiReportHighlightMode] = useState<'ringkas' | 'lengkap'>('lengkap');
+  const [geminiReportNarrative, setGeminiReportNarrative] = useState<{
+    executiveSummary: string;
+    risksAndFindings: string[];
+    recommendations: string[];
+  } | null>(null);
 
   const aiReportSummary = useMemo(() => {
     if (!reportData) return null;
@@ -6567,10 +6643,84 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     return {
       predikat,
       completionRate,
-      executiveSummary,
+      executiveSummary: geminiReportNarrative?.executiveSummary || executiveSummary,
       strengths,
-      risksAndFindings,
-      recommendations,
+      risksAndFindings: geminiReportNarrative?.risksAndFindings?.length
+        ? geminiReportNarrative.risksAndFindings
+        : risksAndFindings,
+      recommendations: geminiReportNarrative?.recommendations?.length
+        ? geminiReportNarrative.recommendations
+        : recommendations,
+    };
+  }, [reportData, aiReportLang, geminiReportNarrative]);
+
+  useEffect(() => {
+    if (!reportData) {
+      setGeminiReportNarrative(null);
+      return;
+    }
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+    if (!apiKey) return;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const prompt = [
+          'Anda adalah analis kinerja kerja. Susun ringkasan laporan yang profesional untuk presentasi manajemen.',
+          `Bahasa: ${aiReportLang === 'id' ? 'Indonesia' : 'English'}`,
+          `Nama: ${reportData.owner.fullName}`,
+          `Periode: ${reportData.startDate} s/d ${reportData.endDate}`,
+          `Skor: ${reportData.performanceScore}/100`,
+          `Tugas: ${reportData.finishedTasks}/${reportData.totalTasks} selesai, ${reportData.inProgressTasks} berjalan, ${reportData.pendingTasks} tertunda, ${reportData.overdueTasks} terlambat`,
+          `Absensi: ${reportData.totalHadir} hadir, ${reportData.totalIzin} izin, ${reportData.totalCuti} cuti, ${reportData.totalSakit} sakit, ${reportData.totalDinasLuarKota} dinas luar kota`,
+          `Jam: ${reportData.totalHours} jam bersih, ${reportData.totalRegularHours} reguler, ${reportData.totalOvertimeHours} lembur, target ${reportData.targetPeriodHours} jam`,
+          `Kendala: ${JSON.stringify(reportData.fieldIssues.map((issue) => ({
+            pekerjaan: issue.taskTitle,
+            proyek: issue.projectName,
+            jenis: issue.type,
+            keterangan: issue.description,
+          })))}`,
+          'Proyek: ' + reportData.projectBreakdown.map((project) =>
+            `${project.name} (${project.finished}/${project.count}, kontribusi ${project.contributionPercent}%)`
+          ).join('; '),
+          'Kembalikan JSON valid tanpa markdown: executiveSummary (string), risksAndFindings (array string), recommendations (array string).',
+        ].join('\n');
+
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          }
+        );
+        if (!response.ok) throw new Error(`Gemini report API ${response.status}`);
+        const payload = await response.json();
+        const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
+        setGeminiReportNarrative({
+          executiveSummary: typeof parsed.executiveSummary === 'string' ? parsed.executiveSummary : '',
+          risksAndFindings: Array.isArray(parsed.risksAndFindings)
+            ? parsed.risksAndFindings.map((item: unknown) => String(item)).filter(Boolean)
+            : [],
+          recommendations: Array.isArray(parsed.recommendations)
+            ? parsed.recommendations.map((item: unknown) => String(item)).filter(Boolean)
+            : [],
+        });
+      } catch (error) {
+        if ((error as Error).name !== 'AbortError') {
+          console.warn('Gemini report summary fallback:', error);
+        }
+      }
+    }, 650);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [reportData, aiReportLang]);
 
@@ -6753,6 +6903,24 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     showToast('Dokumen Ringkasan AI Laporan (.html) berhasil diunduh!');
+  };
+
+  const openReportPreview = () => {
+    const reportElement = document.getElementById('report-pdf-document');
+    if (!reportElement) {
+      showToast('Dokumen laporan belum siap untuk dipratinjau');
+      return;
+    }
+    setIsReportPreviewOpen(true);
+    requestAnimationFrame(() => {
+      if (!reportPreviewMountRef.current) return;
+      reportPreviewMountRef.current.innerHTML = '';
+      const preview = reportElement.cloneNode(true) as HTMLDivElement;
+      preview.removeAttribute('id');
+      preview.querySelectorAll('.print\\:hidden').forEach((element) => element.remove());
+      preview.className = 'mx-auto min-h-full w-full max-w-[794px] bg-white p-6 text-slate-900 sm:p-8';
+      reportPreviewMountRef.current.appendChild(preview);
+    });
   };
 
   const handleDownloadPDFReport = async () => {
@@ -8499,6 +8667,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     <span>
                       Jatah Cuti: <strong>{workPolicy.annualLeaveQuota} Hari / Tahun</strong>
                     </span>
+                    <span>•</span>
+                    <span>
+                      Libur Nasional: <strong>{workPolicy.excludeNationalHolidaysInTarget !== false ? 'Dipotong' : 'Dihitung'}</strong>
+                    </span>
+                    <span>
+                      Cuti Bersama: <strong>{workPolicy.excludeJointLeaveInTarget !== false ? 'Dipotong' : 'Dihitung'}</strong>
+                    </span>
                   </div>
                 </div>
 
@@ -8515,6 +8690,8 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     setPolicyLeaveResetInput(workPolicy.leaveResetDate || '01-01');
                     setPolicyThresholdInput(workPolicy.earlyOvertimeThresholdMinutes || 60);
                     setPolicyLateOtThresholdInput(workPolicy.lateOvertimeThresholdMinutes !== undefined ? workPolicy.lateOvertimeThresholdMinutes : 30);
+                    setPolicyExcludeNationalInput(workPolicy.excludeNationalHolidaysInTarget !== false);
+                    setPolicyExcludeJointLeaveInput(workPolicy.excludeJointLeaveInTarget !== false);
                     setIsPolicyModalOpen(true);
                   }}
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors shrink-0 shadow-xs"
@@ -9192,12 +9369,12 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 <div className="pt-3 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => void handleDownloadPDFReport()}
+                    onClick={openReportPreview}
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-extrabold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-lg shadow-indigo-500/20 transition-all cursor-pointer"
-                    title="Unduh satu paket laporan lengkap dalam format PDF"
+                    title="Pratinjau lalu unduh laporan lengkap dalam format PDF"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Unduh Paket Laporan PDF</span>
+                    <span>Pratinjau &amp; Unduh PDF</span>
                   </button>
                   <p className="mt-2 text-[11px] text-slate-500">
                     Semua kesimpulan, matrik proyek, grafik, dan bukti foto tersedia dalam satu file PDF siap dibagikan.
@@ -9206,9 +9383,9 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               </div>
 
               {/* DOKUMEN LAPORAN RINCI (LAYOUT CETAK PDF PROFESIONAL) */}
-              <div id="report-pdf-document" className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm space-y-7 print:border-none print:shadow-none print:p-0 print:m-0">
+              <div id="report-pdf-document" className="flex flex-col bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm space-y-7 print:border-none print:shadow-none print:p-0 print:m-0">
                 {/* Header Dokumen Laporan Lengkap */}
-                <div className="border-b border-slate-200 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="order-1 border-b border-slate-200 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 flex items-center gap-1">
                       <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -9242,7 +9419,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                 {/* RINGKASAN AI LAPORAN KINERJA (DAPAT DISALIN & DIUNDUH LANGSUNG) */}
                 {aiReportSummary && (
-                  <div className="rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 text-white p-5 sm:p-6 border border-indigo-500/30 shadow-lg space-y-4">
+                  <div className="order-3 rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 text-white p-5 sm:p-6 border border-indigo-500/30 shadow-lg space-y-4">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-white/10 pb-4">
                       <div className="space-y-1">
                         <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 text-[10px] font-black uppercase tracking-wider">
@@ -9340,7 +9517,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                 {/* ========================================================================= */}
                 {/* 4 GRAFIK DINAMIS SVG DI BAGIAN PALING ATAS (2 KOLOM SEJAJAR KE BAWAH)     */}
                 {/* ========================================================================= */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2 print:space-y-4">
+                <div className="order-2 grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2 print:space-y-4">
                   {/* GRAFIK 1: TREN BEBAN KERJA PROYEK 12 BULAN (JAN - DES) */}
                   <div className="bg-slate-50/80 p-5 rounded-3xl border border-slate-200/90 shadow-2xs space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
@@ -9443,102 +9620,61 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     })()}
                   </div>
 
-                  {/* GRAFIK 2: AKUMULASI DURASI KERJA PROYEK (DAYS) */}
+                  {/* GRAFIK 2: FREKUENSI TEPAT WAKTU VS TELAT */}
                   <div className="bg-slate-50/80 p-5 rounded-3xl border border-slate-200/90 shadow-2xs space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
                       <div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-700 uppercase tracking-wider">
-                          <Activity className="w-4 h-4 text-emerald-600" />
-                          <span>Grafik 2: Durasi Pengerjaan (Days)</span>
+                          <CalendarCheck2 className="w-4 h-4 text-emerald-600" />
+                          <span>Grafik 2: Frekuensi Disiplin Masuk</span>
                         </div>
                         <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight mt-0.5">
-                          Akumulasi Durasi Kerja Proyek (Days)
+                          Tepat Waktu vs Terlambat
                         </h3>
                       </div>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 self-start sm:self-auto">
-                        Diurutkan Days Terlama
-                      </span>
                     </div>
-
                     {(() => {
-                      const sortedProjects = [...projects].map((p) => {
-                        const projEntries = entries.filter((e) => e.projectId === p.id);
-                        const total = projEntries.length;
-                        const done = projEntries.filter((e) => e.status === 'selesai').length;
-                        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-                        const durationSum = projEntries.reduce((acc, curr) => acc + (curr.durationDays || 1), 0);
-                        return {
-                          project: p,
-                          total,
-                          done,
-                          pct,
-                          durationDays: durationSum || 1,
-                        };
-                      }).sort((a, b) => b.durationDays - a.durationDays);
-
-                      if (sortedProjects.length === 0) {
-                        return <div className="text-xs text-slate-500 py-6 text-center">Belum ada proyek terdata.</div>;
-                      }
-
-                      const rawMaxDays = Math.max(...sortedProjects.map((p) => p.durationDays));
-                      const maxDays = Math.max(5, Math.ceil(rawMaxDays * 1.15));
-
+                      const records = attendance.filter((a) => {
+                        if (reportOwnerFilter === 'MINE' && a.ownerId !== currentUser.id) return false;
+                        if (reportOwnerFilter !== 'MINE' && reportOwnerFilter !== 'ALL' && a.ownerId !== reportOwnerFilter) return false;
+                        return a.type === 'hadir' && a.date >= reportData.startDate && a.date <= reportData.endDate;
+                      });
+                      let late = 0;
+                      records.forEach((a) => {
+                        if (a.isLate) {
+                          late += 1;
+                        } else if (a.checkInTime && workPolicy.standardCheckInTime) {
+                          const [sh, sm] = workPolicy.standardCheckInTime.split(':').map(Number);
+                          const [ah, am] = a.checkInTime.split(':').map(Number);
+                          if (ah * 60 + am > sh * 60 + sm + (workPolicy.lateToleranceMinutes || 0)) late += 1;
+                        }
+                      });
+                      const punctual = Math.max(0, records.length - late);
+                      const max = Math.max(1, punctual, late);
                       const width = 600;
                       const height = 190;
-                      const padLeft = 45;
-                      const padRight = 30;
-                      const padTop = 20;
-                      const padBottom = 30;
-                      const chartW = width - padLeft - padRight;
-                      const chartH = height - padTop - padBottom;
-
-                      const points = sortedProjects.map((item, idx) => {
-                        const x = sortedProjects.length === 1 ? width / 2 : padLeft + (idx / (sortedProjects.length - 1)) * chartW;
-                        const y = padTop + chartH * (1 - item.durationDays / maxDays);
-                        return { x, y, item };
-                      });
-
+                      const barWidth = 170;
+                      const chartHeight = 130;
+                      const baseY = 150;
+                      const punctualHeight = (punctual / max) * chartHeight;
+                      const lateHeight = (late / max) * chartHeight;
                       return (
                         <div className="space-y-3">
-                          <div className="w-full">
-                            <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none font-sans">
-                              {[0, 0.5, 1].map((ratio, i) => {
-                                const y = padTop + chartH * (1 - ratio);
-                                return (
-                                  <g key={i}>
-                                    <line x1={padLeft} y1={y} x2={width - padRight} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" strokeWidth="1" />
-                                    <text x={padLeft - 6} y={y + 3.5} textAnchor="end" fontSize="10" fill="#64748b" fontWeight="600">
-                                      {Math.round(maxDays * ratio)} Days
-                                    </text>
-                                  </g>
-                                );
-                              })}
-
-                              <polyline fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={points.map((p) => `${p.x},${p.y}`).join(' ')} />
-                              {points.map((pt, i) => (
-                                <g key={i}>
-                                  <line x1={pt.x} y1={pt.y} x2={pt.x} y2={height - padBottom} stroke="#cbd5e1" strokeWidth="1" strokeDasharray="2 2" />
-                                  <circle cx={pt.x} cy={pt.y} r="4.5" fill="#10b981" stroke="#ffffff" strokeWidth="2" />
-                                  <text x={pt.x} y={pt.y - 8} textAnchor="middle" fontSize="10" fill="#047857" fontWeight="800">
-                                    {pt.item.durationDays}d
-                                  </text>
-                                  <text x={pt.x} y={height - 8} textAnchor="middle" fontSize="9.5" fill="#334155" fontWeight="700">
-                                    {pt.item.project.name.length > 9 ? pt.item.project.name.slice(0, 8) + '..' : pt.item.project.name}
-                                  </text>
-                                </g>
-                              ))}
-                            </svg>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200/80 text-[11px]">
-                            {sortedProjects.slice(0, 3).map((p, i) => (
-                              <div key={p.project.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-slate-200 shadow-2xs font-semibold text-slate-700">
-                                <span className="font-bold text-slate-400">#{i + 1}</span>
-                                <span>{p.project.name}:</span>
-                                <span className="font-black text-emerald-700">{p.durationDays} Days</span>
-                                <span className="text-slate-400 font-normal">({p.pct}%)</span>
-                              </div>
+                          <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none">
+                            {[0, 0.5, 1].map((ratio, i) => (
+                              <line key={i} x1="70" y1={baseY - chartHeight * ratio} x2="540" y2={baseY - chartHeight * ratio} stroke="#e2e8f0" strokeDasharray="3 3" />
                             ))}
+                            <rect x="150" y={baseY - punctualHeight} width={barWidth} height={punctualHeight} rx="12" fill="#10b981" />
+                            <rect x="350" y={baseY - lateHeight} width={barWidth} height={lateHeight} rx="12" fill="#f43f5e" />
+                            <text x={150 + barWidth / 2} y={baseY - punctualHeight - 10} textAnchor="middle" fontSize="16" fill="#047857" fontWeight="900">{punctual}</text>
+                            <text x={350 + barWidth / 2} y={baseY - lateHeight - 10} textAnchor="middle" fontSize="16" fill="#be123c" fontWeight="900">{late}</text>
+                            <text x={150 + barWidth / 2} y="178" textAnchor="middle" fontSize="12" fill="#047857" fontWeight="800">Tepat Waktu</text>
+                            <text x={350 + barWidth / 2} y="178" textAnchor="middle" fontSize="12" fill="#be123c" fontWeight="800">Terlambat</text>
+                          </svg>
+                          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px]">
+                            <span className="font-black text-emerald-700">{punctual} hari tepat</span>
+                            <span className="font-black text-rose-600">{late} hari terlambat</span>
+                            <span className="text-slate-400">Toleransi {workPolicy.lateToleranceMinutes} menit</span>
                           </div>
                         </div>
                       );
@@ -9551,14 +9687,14 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       <div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-black text-indigo-700 uppercase tracking-wider">
                           <CalendarCheck2 className="w-4 h-4 text-indigo-600" />
-                          <span>Grafik 3: Tren Disiplin Presensi</span>
+                          <span>Grafik 3: Izin, Cuti, Lembur &amp; Dinas</span>
                         </div>
                         <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight mt-0.5">
-                          Fluktuasi Tepat Waktu, Terlambat &amp; Izin
+                          Komposisi Izin, Cuti, Lembur &amp; Dinas Luar Kota
                         </h3>
                       </div>
                       <span className="text-[10px] font-bold text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs self-start sm:self-auto">
-                        Tepat vs Telat vs Izin
+                        Rekap Status Kehadiran
                       </span>
                     </div>
 
@@ -9652,9 +9788,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                           <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/80 text-[11px]">
                             <div className="flex items-center gap-2.5">
-                              <span className="font-bold text-emerald-700">Tepat: {reportData.totalHadir - attendanceStats.lateCount}</span>
-                              <span className="font-bold text-rose-600">Telat: {attendanceStats.lateCount}</span>
-                              <span className="font-bold text-amber-600">Izin: {reportData.totalIzin + reportData.totalCuti + reportData.totalSakit}</span>
+                              <span className="font-bold text-amber-700">Izin: {reportData.totalIzin}</span>
+                              <span className="font-bold text-violet-700">Cuti: {reportData.totalCuti}</span>
+                              <span className="font-bold text-sky-700">Dinas: {reportData.totalDinasLuarKota}</span>
+                              <span className="font-bold text-rose-600">Lembur: {reportData.totalOvertimeHours} Jam</span>
                             </div>
                             <span className="text-[10px] text-slate-400">Toleransi: {workPolicy.lateToleranceMinutes}m</span>
                           </div>
@@ -9669,10 +9806,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       <div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-black text-indigo-700 uppercase tracking-wider">
                           <Timer className="w-4 h-4 text-indigo-600" />
-                          <span>Grafik 4: Realisasi Jam Kerja &amp; Lembur</span>
+                          <span>Grafik 4: Jam Masuk Bersih &amp; Jam Kerja</span>
                         </div>
                         <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight mt-0.5">
-                          Jam Bersih, Lembur &amp; Keterlambatan
+                          Jam Bersih, Lembur &amp; Jam Terlambat
                         </h3>
                       </div>
                       <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 self-start sm:self-auto">
@@ -9831,7 +9968,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         Realisasi Jam Kerja Bersih &amp; Lembur
                       </span>
                       <span className="text-[11px] font-semibold text-indigo-700 bg-white px-2 py-0.5 rounded-full border border-indigo-100">
-                        Target Baku: {reportData.targetPeriodHours} Jam
+                        Target Baku: {reportData.targetPeriodHours} Jam / {reportData.targetWorkDayCount} Hari Efektif
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-slate-800">
@@ -10396,19 +10533,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           </span>
                         </div>
                         <p className="text-xs text-indigo-200/90 max-w-xl">
-                          Konsultasikan kendala proyek, tindak lanjut revisi aktif, dan tolak ukur presensi khusus untuk ID Owner ({currentUser.fullName}).
+                          Gemini merangkum kendala, beban kerja, presensi, dan rekomendasi tindakan menjadi ringkasan laporan kerja yang siap dipresentasikan untuk {currentUser.fullName}.
                         </p>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setIsAIChatOpen(true)}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-600 hover:from-indigo-400 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/25 transition-all transform hover:-translate-y-0.5 shrink-0"
-                    >
-                      <MessageSquare className="w-4 h-4 text-amber-300" />
-                      <span>Chat dengan AI BuktiKerja</span>
-                    </button>
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-black text-amber-200 shrink-0">
+                      <Sparkles className="h-4 w-4" />
+                      Ringkasan Gemini Aktif
+                    </div>
                   </div>
 
                   <div className="pt-8 border-t border-slate-200 grid grid-cols-2 text-center text-xs text-slate-600 print:pt-14">
@@ -14292,6 +14425,8 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   breakDurationHours: Number(policyBreakInput) || 1.0,
                   annualLeaveQuota: Number(policyLeaveQuotaInput) || 12,
                   leaveResetDate: policyLeaveResetInput || '01-01',
+                  excludeNationalHolidaysInTarget: policyExcludeNationalInput,
+                  excludeJointLeaveInTarget: policyExcludeJointLeaveInput,
                   lateToleranceMinutes: isNaN(Number(policyToleranceInput)) ? 0 : Number(policyToleranceInput),
                   earlyOvertimeThresholdMinutes: Number(policyThresholdInput) || 60,
                   lateOvertimeThresholdMinutes: isNaN(Number(policyLateOtThresholdInput)) ? 30 : Number(policyLateOtThresholdInput),
@@ -14449,6 +14584,45 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   <span className="text-[10px] text-slate-400 mt-0.5 block">
                     Hak cuti 1 tahun
                   </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-indigo-100 bg-white p-3.5 transition hover:border-indigo-300">
+                  <input
+                    type="checkbox"
+                    checked={policyExcludeNationalInput}
+                    onChange={(e) => setPolicyExcludeNationalInput(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    <span className="block text-xs font-black text-slate-800">Libur Nasional</span>
+                    <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">
+                      Kurangi hari kerja target untuk tanggal merah resmi nasional.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-indigo-100 bg-white p-3.5 transition hover:border-indigo-300">
+                  <input
+                    type="checkbox"
+                    checked={policyExcludeJointLeaveInput}
+                    onChange={(e) => setPolicyExcludeJointLeaveInput(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    <span className="block text-xs font-black text-slate-800">Cuti Bersama</span>
+                    <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">
+                      Kurangi hari kerja target untuk tanggal cuti bersama yang ditetapkan.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="sm:col-span-2 rounded-xl border border-indigo-100 bg-white/80 px-3.5 py-3 text-[11px] text-slate-600">
+                  <span className="font-black text-indigo-700">Pengaruh otomatis:</span>{' '}
+                  Target bulanan dan tahunan dihitung dari hari kerja efektif dikalikan{' '}
+                  <strong>{policyTargetHoursInput || 8} jam/hari</strong>.
+                  {' '}Saat kedua pilihan dicentang, libur nasional dan cuti bersama tidak dihitung sebagai hari kerja.
                 </div>
               </div>
 
@@ -16650,6 +16824,43 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       )}
 
       {/* MODAL PREVIEW FOTO BESAR */}
+      {isReportPreviewOpen && (
+        <div className="fixed inset-0 z-[90] flex flex-col bg-slate-950/70 backdrop-blur-sm print:hidden">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-950 px-4 py-3 text-white sm:px-6">
+            <div>
+              <div className="text-sm font-black">Pratinjau Laporan Kerja</div>
+              <div className="mt-0.5 text-[10px] text-slate-400">
+                Periksa tata letak, grafik, ringkasan Gemini, dan bukti sebelum mengunduh PDF.
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDownloadPDFReport()}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-black text-white hover:bg-indigo-500"
+              >
+                <Download className="h-4 w-4" />
+                Unduh PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsReportPreviewOpen(false)}
+                className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-white/10 text-slate-200 hover:bg-white/20"
+                aria-label="Tutup pratinjau"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto bg-slate-200 p-3 sm:p-6">
+            <div
+              ref={reportPreviewMountRef}
+              className="mx-auto min-h-[1123px] w-full max-w-[794px] overflow-hidden rounded-sm bg-white shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+
       {selectedPreviewPhoto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div

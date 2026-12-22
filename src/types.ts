@@ -170,6 +170,8 @@ export interface WorkPolicy {
   breakDurationHours: number; // Durasi istirahat harian dalam jam (contoh: 1.0)
   annualLeaveQuota: number; // Jatah cuti tahunan (contoh: 12 hari/tahun)
   leaveResetDate: string; // Tanggal reset cuti tahunan (Format MM-DD, default "01-01" / 1 Januari)
+  excludeNationalHolidaysInTarget: boolean; // Potong libur nasional dari target jam kerja
+  excludeJointLeaveInTarget: boolean; // Potong cuti bersama dari target jam kerja
   lateToleranceMinutes: number; // Toleransi keterlambatan menit (contoh: 15 menit, bisa 0 menit manual)
   earlyOvertimeThresholdMinutes: number; // Batas menit datang lebih awal agar dihitung lembur (default: 60 menit)
   lateOvertimeThresholdMinutes?: number; // Batas menit pulang kerja (lembur sore & malam) agar dihitung lembur (default: 30 menit)
@@ -183,6 +185,8 @@ export const DEFAULT_WORK_POLICY: WorkPolicy = {
   breakDurationHours: 1.0,
   annualLeaveQuota: 12,
   leaveResetDate: '01-01',
+  excludeNationalHolidaysInTarget: true,
+  excludeJointLeaveInTarget: true,
   lateToleranceMinutes: 15,
   earlyOvertimeThresholdMinutes: 60,
   lateOvertimeThresholdMinutes: 30,
