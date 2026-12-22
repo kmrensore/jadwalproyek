@@ -1488,6 +1488,7 @@ export default function App() {
   const [editEvidenceNotes, setEditEvidenceNotes] = useState<string>('');
   const [editEvidenceMetrics, setEditEvidenceMetrics] = useState<Record<string, string>>({});
   const [isGeneratingEvidenceLayout, setIsGeneratingEvidenceLayout] = useState<boolean>(false);
+  const [isAnalyzingEvidenceScreenshot, setIsAnalyzingEvidenceScreenshot] = useState<boolean>(false);
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Metrik Spesifik Per Role
@@ -5041,6 +5042,119 @@ export default function App() {
     }
   };
 
+  const analyzeEvidenceScreenshot = async (dataUrl: string, file: File) => {
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      showToast('Screenshot tersimpan. Tambahkan VITE_GEMINI_API_KEY untuk analisis otomatis gambar.');
+      return;
+    }
+
+    const commaIndex = dataUrl.indexOf(',');
+    if (commaIndex < 0) return;
+    const base64Data = dataUrl.slice(commaIndex + 1);
+    const fields = workEvidenceProfile?.fields || [];
+
+    setIsAnalyzingEvidenceScreenshot(true);
+    showToast('Gemini sedang membaca angka, teks, dan detail pada screenshot...');
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                {
+                  text: `Anda adalah mesin OCR dan Vision AI untuk bukti pekerjaan.
+Baca seluruh teks dan angka pada screenshot secara teliti. Jangan mengarang angka.
+Divisi: ${workEvidenceProfile?.division || appraisalDivision}
+Jabatan: ${workEvidenceProfile?.roleDescription || ''}
+Output pekerjaan: ${workEvidenceProfile?.outputDescription || ''}
+Nama file: ${file.name}
+Field dashboard: ${JSON.stringify(fields)}
+Ekstrak judul konten, platform, periode/tanggal, views/tayangan, likes, komentar, followers, reach, engagement, retention, hook rate, nilai transaksi, prospek, closing, progres fisik, lokasi, link/URL, serta metrik relevan lainnya.
+Kembalikan JSON valid tanpa markdown:
+{
+ "reportTitle": "judul deliverable yang terbaca atau dapat disimpulkan",
+ "notes": "ringkasan hasil, pencapaian, dan detail penting",
+ "linkUrl": "URL lengkap jika terlihat, selain itu kosong",
+ "periodDate": "YYYY-MM-DD jika tanggal terlihat, selain itu kosong",
+ "dynamicValues": { "key_field": "nilai yang cocok" },
+ "analysis": { "detectedPlatform": "", "summary": "", "metrics": { "label": "nilai" } }
+}
+Gunakan key persis dari field dashboard pada dynamicValues. Kosongkan nilai yang tidak terbaca.`,
+                },
+                {
+                  inline_data: {
+                    mime_type: file.type,
+                    data: base64Data,
+                  },
+                },
+              ],
+            }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        }
+      );
+
+      if (!response.ok) throw new Error(`Gemini Vision API ${response.status}`);
+      const payload = await response.json();
+      const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const extracted = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
+
+      if (typeof extracted.reportTitle === 'string' && extracted.reportTitle.trim()) {
+        setAppraisalTitle(extracted.reportTitle.trim());
+      }
+      if (typeof extracted.notes === 'string' && extracted.notes.trim()) {
+        setAppraisalNotes(extracted.notes.trim());
+      }
+      if (typeof extracted.linkUrl === 'string' && /^https?:\/\//i.test(extracted.linkUrl.trim())) {
+        setAppraisalLinkUrl(extracted.linkUrl.trim());
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(extracted.periodDate || '')) {
+        setAppraisalPeriodDate(extracted.periodDate);
+      }
+
+      setEvidenceDynamicValues((previous) => {
+        const next = { ...previous };
+        if (extracted.dynamicValues && typeof extracted.dynamicValues === 'object') {
+          fields.forEach((field) => {
+            const value = extracted.dynamicValues[field.key];
+            if (typeof value === 'string' && value.trim()) next[field.key] = value.trim();
+          });
+          Object.entries(extracted.dynamicValues).forEach(([key, value]) => {
+            if (typeof value === 'string' && value.trim() && !next[key]) next[key] = value.trim();
+          });
+        }
+
+        if (extracted.analysis?.metrics && typeof extracted.analysis.metrics === 'object') {
+          fields.forEach((field) => {
+            const matchingKey = Object.keys(extracted.analysis.metrics).find((label) =>
+              label.toLowerCase().includes(field.label.toLowerCase()) ||
+              field.label.toLowerCase().includes(label.toLowerCase())
+            );
+            if (matchingKey && String(extracted.analysis.metrics[matchingKey]).trim()) {
+              next[field.key] = String(extracted.analysis.metrics[matchingKey]).trim();
+            }
+          });
+        }
+        return next;
+      });
+
+      const detectedCount = extracted.dynamicValues && typeof extracted.dynamicValues === 'object'
+        ? Object.keys(extracted.dynamicValues).length
+        : 0;
+      showToast(`Screenshot berhasil dibaca: ${detectedCount} data terdeteksi`);
+    } catch (error) {
+      console.warn('Gemini evidence screenshot analysis failed:', error);
+      showToast('Screenshot tersimpan, tetapi AI belum dapat membaca isinya.');
+    } finally {
+      setIsAnalyzingEvidenceScreenshot(false);
+    }
+  };
+
   const handleAppraisalScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -5054,6 +5168,7 @@ export default function App() {
     reader.onload = async (uploadEvent) => {
       const result = uploadEvent.target?.result as string;
       setAppraisalScreenshotUrl(result);
+      await analyzeEvidenceScreenshot(result, file);
       if (currentUser && (db as any).uploadWorkEvidence) {
         const upload = await (db as any).uploadWorkEvidence(file, currentUser.id);
         if (upload.url) {
@@ -5230,11 +5345,24 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         else if (appraisalLinkUrl.includes('instagram.com')) detectedPlatform = 'Instagram Reels';
         else if (appraisalLinkUrl.includes('youtube.com') || appraisalLinkUrl.includes('youtu.be')) detectedPlatform = 'YouTube Shorts / Studio';
 
-        // Hasil ekstraksi otomatis AI Vision dari tangkapan layar analitik
-        const autoDetectedViews = appraisalScreenshotUrl ? '248.500 Views' : '125.000 Views';
-        const autoDetectedLikes = appraisalScreenshotUrl ? '19.420 Likes • 840 Komentar' : '8.900 Likes • 320 Komentar';
-        const autoDetectedRetention = '67.8%';
-        const autoDetectedHookRate = '34.2%';
+        const getExtractedValue = (keywords: string[]) =>
+          workEvidenceProfile?.fields
+            .find((field) => keywords.some((keyword) =>
+              field.key.toLowerCase().includes(keyword) ||
+              field.label.toLowerCase().includes(keyword)
+            ))
+            ? evidenceDynamicValues[
+                workEvidenceProfile.fields.find((field) => keywords.some((keyword) =>
+                  field.key.toLowerCase().includes(keyword) ||
+                  field.label.toLowerCase().includes(keyword)
+                ))!.key
+              ]
+            : undefined;
+
+        const autoDetectedViews = getExtractedValue(['view', 'tayang']) || 'Belum terbaca';
+        const autoDetectedLikes = getExtractedValue(['like', 'suka', 'engagement', 'interaksi']) || 'Belum terbaca';
+        const autoDetectedRetention = getExtractedValue(['retention', 'retensi']) || 'Belum terbaca';
+        const autoDetectedHookRate = getExtractedValue(['hook', 'ctr']) || 'Belum terbaca';
 
         metrics['Platform Terdeteksi'] = detectedPlatform;
         metrics['Tayangan (Views)'] = autoDetectedViews;
@@ -5363,6 +5491,25 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
       if (geminiApiKey) {
         try {
+          let screenshotInlineData: { inline_data: { mime_type: string; data: string } } | null = null;
+          if (evidenceUploadFile) {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(evidenceUploadFile);
+            });
+            const commaIndex = dataUrl.indexOf(',');
+            if (commaIndex >= 0) {
+              screenshotInlineData = {
+                inline_data: {
+                  mime_type: evidenceUploadFile.type,
+                  data: dataUrl.slice(commaIndex + 1),
+                },
+              };
+            }
+          }
+
           const geminiPrompt = [
             workEvidenceProfile?.analysisPrompt || 'Analisis bukti pekerjaan secara objektif.',
             `Divisi: ${workEvidenceProfile?.division || appraisalDivision}`,
@@ -5372,6 +5519,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             `Tautan: ${appraisalLinkUrl || '-'}`,
             `Catatan: ${appraisalNotes || '-'}`,
             `Metrik: ${JSON.stringify({ ...metrics, ...evidenceDynamicValues })}`,
+            screenshotInlineData ? 'Lampiran screenshot disertakan. Bacalah angka dan teks pada gambar, gunakan hanya data yang terbaca, dan jangan mengarang.' : 'Tidak ada lampiran gambar baru.',
             'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100), grade (A+|A|B+|B|C), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
           ].join('\n');
 
@@ -5381,7 +5529,12 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                contents: [{ parts: [{ text: geminiPrompt }] }],
+                contents: [{
+                  parts: [
+                    { text: geminiPrompt },
+                    ...(screenshotInlineData ? [screenshotInlineData] : []),
+                  ],
+                }],
                 generationConfig: { responseMimeType: 'application/json' },
               }),
             }
@@ -10502,6 +10655,12 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           {appraisalScreenshotName || 'Unggah foto atau screenshot bukti'}
                         </span>
                         <span className="mt-1 text-[10px] text-slate-500">JPG, PNG, atau WEBP</span>
+                        {isAnalyzingEvidenceScreenshot && (
+                          <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700">
+                            <BrainCircuit className="h-3.5 w-3.5 animate-spin" />
+                            Membaca dan mengisi data otomatis...
+                          </span>
+                        )}
                         <input
                           id="work-evidence-upload"
                           ref={appraisalFileInputRef}
@@ -11097,7 +11256,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                   </div>
                                   <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-bold mt-1 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                    Gambar Siap Dipindai oleh AI PRO
+                                    {isAnalyzingEvidenceScreenshot ? 'Gemini sedang membaca gambar...' : 'Gambar siap dianalisis oleh AI PRO'}
                                   </span>
                                   <p className="text-[10px] text-slate-500 mt-0.5">
                                     AI akan otomatis membaca angka tayangan, retensi, likes, dan metrik lainnya.
