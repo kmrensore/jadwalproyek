@@ -84,6 +84,33 @@ import {
   Send,
 } from 'lucide-react';
 import AuthPage from './AuthPage';
+const GEMINI_GENERATE_MODEL = 'gemini-2.5-flash';
+const GEMINI_REPORT_MODELS = [
+  GEMINI_GENERATE_MODEL,
+  'gemini-flash-latest',
+  'gemini-2.0-flash',
+] as const;
+
+async function requestGeminiReport(apiKey: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<Response | null> {
+  for (const model of GEMINI_REPORT_MODELS) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify(body),
+        }
+      );
+      if (response.ok) return response;
+      if (response.status !== 404) return response;
+    } catch (error) {
+      console.warn(`Gemini report model ${model} unavailable:`, error);
+    }
+  }
+  return null;
+}
 import {
   SubscriptionModal,
   SubscriptionPaywallGate,
@@ -5130,7 +5157,7 @@ export default function App() {
 
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5303,7 +5330,7 @@ Gunakan key persis dari field dashboard pada dynamicValues. Kosongkan nilai yang
     if (apiKey) {
       try {
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5595,7 +5622,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
           ].join('\n');
 
           const geminiResponse = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -6686,19 +6713,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
           'Kembalikan JSON valid tanpa markdown: executiveSummary (string), risksAndFindings (array string), recommendations (array string).',
         ].join('\n');
 
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          }
-        );
-        if (!response.ok) throw new Error(`Gemini report API ${response.status}`);
+        const response = await requestGeminiReport(apiKey, {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }, controller.signal);
+        if (!response?.ok) throw new Error(response ? `Gemini report API ${response.status}` : 'Tidak ada model Gemini report yang tersedia');
         const payload = await response.json();
         const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         const parsed = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
