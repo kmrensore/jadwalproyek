@@ -162,6 +162,7 @@
 .mobile-bottom-nav-scroll > button {
   scroll-snap-align: start;
   flex: 0 0 72px;
+  touch-action: pan-x;
 }
 
 .mobile-bottom-nav-scroll::-webkit-scrollbar {

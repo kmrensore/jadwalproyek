@@ -1470,6 +1470,18 @@ export default function App() {
     'calendar' | 'attendance' | 'reminders' | 'report' | 'work_evidence' | 'ai_performance' | 'voice_ai' | 'ideas' | 'team_connect'
   >('work_evidence');
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth >= 1024) return;
+    const activeButton = document.querySelector<HTMLButtonElement>(
+      `[data-mobile-nav-tab="${activeMainTab}"]`
+    );
+    activeButton?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+      inline: 'center',
+    });
+  }, [activeMainTab]);
+
   // State User & Auth (Auto-login membaca sesi tersimpan langsung saat inisialisasi)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
     db.getSavedSession ? db.getSavedSession() : null
@@ -1808,7 +1820,6 @@ export default function App() {
 
   // State UI Umum
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
-  const [isMobileMoreMenuOpen, setIsMobileMoreMenuOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // Handler Pengiriman Chatbot AI Gemini Terfilter ID Owner
@@ -16383,74 +16394,31 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         </div>
       )}
 
-      {/* FLOATING ACTION BUTTON (FAB): RECORD VOICE TO TEXT PRO */}
-      {isMobileMoreMenuOpen && (
-        <div className="fixed inset-0 z-[74] lg:hidden print:hidden">
-          <button
-            type="button"
-            aria-label="Tutup menu lainnya"
-            onClick={() => setIsMobileMoreMenuOpen(false)}
-            className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]"
-          />
-          <div className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+68px)] left-2 right-2 max-h-[calc(100dvh-150px)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl sm:left-auto sm:right-3 sm:w-[340px]">
-            <div className="mb-2 flex items-center justify-between px-1">
-              <div>
-                <div className="text-sm font-black text-slate-900">Fitur Lainnya</div>
-                <div className="text-[11px] text-slate-500">Akses cepat seluruh fitur aplikasi</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileMoreMenuOpen(false)}
-                className="grid h-8 w-8 place-items-center rounded-xl text-slate-400 hover:bg-slate-100"
-                aria-label="Tutup"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { tab: 'ai_performance' as const, label: 'Performa AI', icon: BrainCircuit, color: 'text-indigo-600 bg-indigo-50 border-indigo-100' },
-                { tab: 'voice_ai' as const, label: 'Record Voice', icon: Mic, color: 'text-violet-700 bg-violet-50 border-violet-100' },
-              ].map((item) => (
-                <button
-                  key={item.tab}
-                  type="button"
-                  onClick={() => {
-                    setActiveMainTab(item.tab);
-                    setIsMobileMoreMenuOpen(false);
-                  }}
-                  className={`flex min-h-16 items-center gap-2.5 rounded-2xl border px-3 text-left text-xs font-bold ${item.color}`}
-                >
-                  <item.icon className="h-5 w-5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       <nav
         aria-label="Navigasi utama"
         className="fixed left-0 right-0 bottom-0 z-[70] lg:hidden print:hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <div className="flex items-stretch">
-          <div className="mobile-bottom-nav-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain">
+        <div className="w-full">
+          <div className="mobile-bottom-nav-scroll flex w-full items-stretch overflow-x-auto no-scrollbar scroll-smooth overscroll-contain snap-x snap-mandatory">
           {[
             { tab: 'work_evidence' as const, label: 'Bukti Kerja', icon: Camera },
             { tab: 'calendar' as const, label: 'Jadwal', icon: CalendarIcon },
             { tab: 'attendance' as const, label: 'Absensi', icon: Timer },
             { tab: 'report' as const, label: 'Laporan', icon: FileSpreadsheet },
             { tab: 'reminders' as const, label: 'Pengingat', icon: Bell },
+            { tab: 'ai_performance' as const, label: 'Performa AI', icon: BrainCircuit },
+            { tab: 'ideas' as const, label: 'Bank Ide', icon: Lightbulb },
+            { tab: 'team_connect' as const, label: 'Team Connect', icon: Users },
+            { tab: 'voice_ai' as const, label: 'Record Voice', icon: Mic },
           ].map((item) => (
             <button
               key={item.tab}
+              data-mobile-nav-tab={item.tab}
               type="button"
               onClick={() => {
                 setActiveMainTab(item.tab);
-                setIsMobileMoreMenuOpen(false);
               }}
-              className={`relative flex h-[58px] min-w-[72px] flex-col items-center justify-center gap-1 px-1 text-[10px] font-bold transition-colors ${
+              className={`relative flex h-[58px] min-w-[72px] shrink-0 snap-start flex-col items-center justify-center gap-1 px-1 text-[10px] font-bold transition-colors ${
                 activeMainTab === item.tab ? 'text-indigo-600' : 'text-slate-500'
               }`}
             >
@@ -16462,18 +16430,6 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             </button>
           ))}
           </div>
-          <button
-            type="button"
-            onClick={() => setIsMobileMoreMenuOpen((open) => !open)}
-            className={`relative flex h-[58px] w-[64px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-l border-slate-100 bg-white text-[10px] font-bold ${
-              isMobileMoreMenuOpen || ['ai_performance', 'ideas', 'team_connect', 'voice_ai'].includes(activeMainTab)
-                ? 'text-indigo-600'
-                : 'text-slate-500'
-            }`}
-          >
-            <Layers className="h-5 w-5" />
-            <span>Lainnya</span>
-          </button>
         </div>
       </nav>
 
