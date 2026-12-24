@@ -242,8 +242,7 @@ function toDateStr(year: number, monthIndex: number, day: number): string {
   return `${year}-${m}-${d}`;
 }
 
-function getTodayDateStr(): string {
-  const now = new Date();
+function getTodayDateStr(now = new Date()): string {
   return toDateStr(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
@@ -256,8 +255,7 @@ function getLastDayOfMonthStr(year: number, monthIndex: number): string {
   return toDateStr(year, monthIndex, lastDay);
 }
 
-function getNowTimeStr(): string {
-  const now = new Date();
+function getNowTimeStr(now = new Date()): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -1433,7 +1431,27 @@ const ATTENDANCE_META: Record<
 // ============================================================================
 
 export default function App() {
-  const todayStr = useMemo(() => getTodayDateStr(), []);
+  const [todayStr, setTodayStr] = useState(getTodayDateStr);
+  useEffect(() => {
+    let timer: number;
+    const refreshToday = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setTodayStr(getTodayDateStr(now));
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(refreshToday, midnight.getTime() - now.getTime());
+    };
+    refreshToday();
+    window.addEventListener('focus', refreshToday);
+    document.addEventListener('visibilitychange', refreshToday);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refreshToday);
+      document.removeEventListener('visibilitychange', refreshToday);
+    };
+  }, []);
+
   const initialYearMonth = useMemo(() => {
     const [y, m] = todayStr.split('-').map(Number);
     return { year: y || 2026, month: (m || 11) - 1 };
@@ -1654,9 +1672,7 @@ export default function App() {
   } | null>(null);
 
   // State Tolak Ukur & Aturan Baku Kerja
-  const [workPolicy, setWorkPolicy] = useState<WorkPolicy>(() =>
-    db.getWorkPolicy ? db.getWorkPolicy() : DEFAULT_WORK_POLICY
-  );
+  const [workPolicy, setWorkPolicy] = useState<WorkPolicy>(DEFAULT_WORK_POLICY);
   const [isPolicyModalOpen, setIsPolicyModalOpen] = useState<boolean>(false);
   const [policyWorkDaysInput, setPolicyWorkDaysInput] = useState<number>(workPolicy.workDaysPerWeek);
   const [policyCheckInInput, setPolicyCheckInInput] = useState<string>(workPolicy.standardCheckInTime);
@@ -1904,9 +1920,7 @@ export default function App() {
   const [aiPerfSubTab, setAiPerfSubTab] = useState<'upload' | 'appraisal'>('appraisal');
 
   // State Bank Ide & Catatan Rencana (Brainstorming to Calendar)
-  const [ideas, setIdeas] = useState<IdeaItem[]>(() =>
-    (db as any).getIdeas ? (db as any).getIdeas() : []
-  );
+  const [ideas, setIdeas] = useState<IdeaItem[]>([]);
   const [isNewIdeaModalOpen, setIsNewIdeaModalOpen] = useState<boolean>(false);
   const [ideaTitleInput, setIdeaTitleInput] = useState<string>('');
   const [ideaContentInput, setIdeaContentInput] = useState<string>('');
@@ -1961,7 +1975,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    if ((db as any).saveIdea) (db as any).saveIdea(newIdea);
+    db.saveIdea(newIdea);
     setIdeas((prev) => {
       const idx = prev.findIndex((i) => i.id === newIdea.id);
       if (idx >= 0) {
@@ -1980,7 +1994,7 @@ export default function App() {
   };
 
   const handleDeleteIdea = (id: string) => {
-    if ((db as any).deleteIdea) (db as any).deleteIdea(id);
+    db.deleteIdea(id);
     setIdeas((prev) => prev.filter((i) => i.id !== id));
     showToast('Ide berhasil dihapus.');
   };
@@ -2039,7 +2053,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    if ((db as any).saveIdea) (db as any).saveIdea(updatedIdea);
+    db.saveIdea(updatedIdea);
     setIdeas((prev) => prev.map((i) => (i.id === updatedIdea.id ? updatedIdea : i)));
 
     setSchedulingIdea(null);
@@ -2063,7 +2077,7 @@ export default function App() {
     const remote = await db.fetchFromSupabase(currentUserId);
     if (!remote || db.getSavedSession()?.id !== currentUserId) return;
     setProjects(remote.projects);
-    setEntries(remote.entries);
+    if (remote.entries) setEntries(remote.entries);
     setAttendance(remote.attendance);
     setTeamConnections(db.getTeamConnections(currentUserId));
     setTeamInvitations(remote.teamConnections.filter((connection) => connection.status === 'pending'));
@@ -2088,7 +2102,15 @@ export default function App() {
     if (activeMainTab === 'team_connect') void refreshTeamWorkspace();
   }, [activeMainTab, refreshTeamWorkspace]);
   useEffect(() => {
+    setSelectedIdeaId(null);
+    setViewingOriginIdea(null);
+    setSchedulingIdea(null);
+    setIsNewIdeaModalOpen(false);
+    setIsMobileNotesViewingDetail(false);
+    setIsPolicyModalOpen(false);
     if (!currentUserId) {
+      setIdeas([]);
+      setWorkPolicy(DEFAULT_WORK_POLICY);
       setLoadedOwnerId(undefined);
       return;
     }
@@ -2100,6 +2122,7 @@ export default function App() {
     setAiPerformances(db.getAIPerformances());
     setReminders(db.getReminders());
     setIdeas(db.getIdeas());
+    setWorkPolicy(db.getWorkPolicy());
     setSavedVoiceMemos(db.getVoiceMemos());
     const appraisals = db.getWorkAppraisals();
     setSavedAppraisals(appraisals);
@@ -4357,6 +4380,13 @@ export default function App() {
   // ==========================================================================
   // HANDLERS KAMERA & LOKASI GPS (CLOCK IN & CLOCK OUT)
   // ==========================================================================
+  const getAttendanceTimestamp = () => {
+    const now = new Date();
+    const date = getTodayDateStr(now);
+    setTodayStr(date);
+    return { date, time: getNowTimeStr(now) };
+  };
+
   const openCameraForAttendance = (mode: 'in' | 'out') => {
     if (!currentUser) return;
     setCameraMode(mode);
@@ -4366,8 +4396,8 @@ export default function App() {
     setIsGPSLoading(true);
     setCurrentGPSLocation('Mendeteksi koordinat GPS...');
 
-    const nowTime = getNowTimeStr();
-    const shift = detectShiftCategoryInfo(mode, nowTime, workPolicy, todayStr);
+    const { date, time } = getAttendanceTimestamp();
+    const shift = detectShiftCategoryInfo(mode, time, workPolicy, date);
     setDetectedShiftInfo(shift);
     setCustomShiftNoteInput(shift.note);
 
@@ -4648,28 +4678,30 @@ export default function App() {
 
   const handleTakeSnapshotAndSubmit = async () => {
     if (!currentUser) return;
-    const nowTime = getNowTimeStr();
+    const { date, time: nowTime } = getAttendanceTimestamp();
+    const shiftInfo = detectShiftCategoryInfo(cameraMode, nowTime, workPolicy, date);
     let photoDataUrl = capturedSnapshotPreview;
 
     if (!photoDataUrl) {
       photoDataUrl = captureAndWatermarkSnapshot(videoElemRef.current, {
         userName: currentUser.fullName,
-        date: todayStr,
+        date,
         time: nowTime,
         location: currentGPSLocation,
-        status: cameraMode === 'in' ? `CLOCK IN (${detectedShiftInfo.category})` : `CLOCK OUT (${detectedShiftInfo.category})`,
+        status: cameraMode === 'in' ? `CLOCK IN (${shiftInfo.category})` : `CLOCK OUT (${shiftInfo.category})`,
       });
     }
 
-    const shiftInfo = detectShiftCategoryInfo(cameraMode, nowTime, workPolicy, todayStr);
     await executeAttendanceSave({
       mode: cameraMode,
-      date: todayStr,
+      date,
       time: nowTime,
       photoUrl: photoDataUrl,
       location: currentGPSLocation,
       shiftCategory: shiftInfo.category,
-      shiftNotes: customShiftNoteInput || shiftInfo.note,
+      shiftNotes: customShiftNoteInput && customShiftNoteInput !== detectedShiftInfo.note
+        ? customShiftNoteInput
+        : shiftInfo.note,
       isLate: Boolean(shiftInfo.isLate),
       notes: cameraMode === 'in' ? `Clock In hadir pukul ${nowTime}` : `Clock Out pulang pukul ${nowTime}`,
     });
@@ -4806,11 +4838,11 @@ export default function App() {
   // Clock In & Out Langsung Masuk ke Supabase (Seperti Versi Awal Tanpa Pop-Up Berbelit)
   const handleQuickClockIn = async () => {
     if (!currentUser) return;
-    const nowTime = getNowTimeStr();
-    const shiftInfo = detectShiftCategoryInfo('in', nowTime, workPolicy, todayStr);
+    const { date, time: nowTime } = getAttendanceTimestamp();
+    const shiftInfo = detectShiftCategoryInfo('in', nowTime, workPolicy, date);
     await executeAttendanceSave({
       mode: 'in',
-      date: todayStr,
+      date,
       time: nowTime,
       photoUrl: null,
       location: 'Presensi Langsung Terverifikasi',
@@ -4823,11 +4855,11 @@ export default function App() {
 
   const handleQuickClockOut = async () => {
     if (!currentUser) return;
-    const nowTime = getNowTimeStr();
-    const shiftInfo = detectShiftCategoryInfo('out', nowTime, workPolicy, todayStr);
+    const { date, time: nowTime } = getAttendanceTimestamp();
+    const shiftInfo = detectShiftCategoryInfo('out', nowTime, workPolicy, date);
     await executeAttendanceSave({
       mode: 'out',
-      date: todayStr,
+      date,
       time: nowTime,
       photoUrl: null,
       location: 'Presensi Langsung Terverifikasi',
@@ -12489,7 +12521,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         createdAt: new Date().toISOString(),
                         updatedAt: new Date().toISOString(),
                       };
-                      if ((db as any).saveIdea) (db as any).saveIdea(newNote);
+                      db.saveIdea(newNote);
                       setIdeas((prev) => [newNote, ...prev]);
                       setSelectedIdeaId(newId);
                       setIsMobileNotesViewingDetail(true);
@@ -12644,7 +12676,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                             value={currentIdea.title}
                             onChange={(e) => {
                               const updated = { ...currentIdea, title: e.target.value, updatedAt: new Date().toISOString() };
-                              if ((db as any).saveIdea) (db as any).saveIdea(updated);
+                              db.saveIdea(updated);
                               setIdeas((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
                             }}
                             placeholder="Judul Catatan..."
@@ -12674,7 +12706,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                             value={currentIdea.content}
                             onChange={(e) => {
                               const updated = { ...currentIdea, content: e.target.value, updatedAt: new Date().toISOString() };
-                              if ((db as any).saveIdea) (db as any).saveIdea(updated);
+                              db.saveIdea(updated);
                               setIdeas((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
                             }}
                             placeholder="Tulis ide, notulen rapat, atau arahan tugas di sini..."

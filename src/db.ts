@@ -212,6 +212,8 @@ function clearSavedSession(): void {
 
 let verifiedTeam: { ownerId: string; connections: TeamConnection[] } | null = null;
 let cloudSyncVersion = 0;
+let scheduleCacheVersion = 0;
+let pendingScheduleWrites = 0;
 
 const STORAGE_KEYS = {
   PROJECTS: 'jadwalpro_projects_v3',
@@ -219,6 +221,7 @@ const STORAGE_KEYS = {
   ATTENDANCE: 'jadwalpro_attendance_v3',
   INITIALIZED: 'jadwalpro_init_v3',
   SESSION: 'jadwalpro_session_v3',
+  LOCAL_PROFILE: 'jadwalpro_local_profile_v1',
   AI_PERFORMANCES: 'jadwalpro_ai_perf_v3',
   WORK_POLICY: 'jadwalpro_work_policy_v3',
   REMINDERS: 'jadwalpro_reminders_v3',
@@ -258,6 +261,42 @@ const safeStorage = {
   },
 };
 
+function getLocalProfile(email: string, subscription?: SubscriptionInfo): UserProfile | undefined {
+  try {
+    const profile: UserProfile | null = JSON.parse(safeStorage.getItem(`${STORAGE_KEYS.LOCAL_PROFILE}:${email}`) || 'null');
+    if (profile?.email === email && profile.id && profile.id !== 'owner-local') return profile;
+  } catch {}
+
+  // Pendaftaran lokal lama menyimpan ID akun di data langganan berdasarkan email.
+  if (subscription?.userEmail === email && subscription.userId && subscription.userId !== 'owner-local') {
+    return { id: subscription.userId, email, fullName: subscription.userName, phone: '-' };
+  }
+}
+
+function newLocalOwnerId(): string {
+  return 'owner-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function trackScheduleWrite(write: PromiseLike<unknown>): void {
+  pendingScheduleWrites++;
+  void Promise.resolve(write)
+    .catch((error) => console.warn('Supabase schedule write error:', error))
+    .finally(() => { pendingScheduleWrites--; });
+}
+
+async function fetchScheduleRows(client: SupabaseClient, ownerIds: string[]) {
+  // Gunakan ID sebagai kursor agar penghapusan pada halaman sebelumnya tidak menggeser halaman berikutnya.
+  const rows: Record<string, any>[] = [];
+  let lastId: string | undefined;
+  for (;;) {
+    const query = client.from('schedule_entries').select('*').in('owner_id', ownerIds).order('id').limit(500);
+    const { data, error } = await (lastId === undefined ? query : query.gt('id', lastId));
+    if (error || !data) return { data: null, error };
+    if (!data.length) return { data: rows, error: null };
+    rows.push(...data);
+    lastId = data[data.length - 1].id;
+  }
+}
 
 function saveOwnerRecords<T extends { ownerId?: string }>(
   key: string,
@@ -327,8 +366,12 @@ function unpackAdditionalTasksAndMeta(rawTasks: any): {
 export const db = {
   // --- 1. SESI LOGIN & AUTHENTICATION (AUTO-LOGIN PERMANEN) ---
   saveSession(profile: UserProfile): void {
-    safeStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(profile));
-    safeStorage.setItem('jadwalpro_current_user', JSON.stringify(profile));
+    const serialized = JSON.stringify(profile);
+    safeStorage.setItem(STORAGE_KEYS.SESSION, serialized);
+    safeStorage.setItem('jadwalpro_current_user', serialized);
+    if (!supabase && profile.email && profile.id !== 'owner-local') {
+      safeStorage.setItem(`${STORAGE_KEYS.LOCAL_PROFILE}:${profile.email.trim().toLowerCase()}`, serialized);
+    }
   },
 
   getSavedSession(): UserProfile | null {
@@ -337,7 +380,21 @@ export const db = {
       safeStorage.getItem('jadwalpro_current_user');
     if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      const profile: UserProfile | null = JSON.parse(raw);
+      if (!supabase && profile) {
+        const email = profile.email?.trim().toLowerCase();
+        if (profile.id === 'owner-local') {
+          if (!email) return null;
+          const isolatedProfile = getLocalProfile(email, this.getAllSubscriptions()[email]) ||
+            { ...profile, email, id: newLocalOwnerId() };
+          this.saveSession(isolatedProfile);
+          return isolatedProfile;
+        }
+        if (email && !safeStorage.getItem(`${STORAGE_KEYS.LOCAL_PROFILE}:${email}`)) {
+          safeStorage.setItem(`${STORAGE_KEYS.LOCAL_PROFILE}:${email}`, JSON.stringify({ ...profile, email }));
+        }
+      }
+      return profile;
     } catch {
       return null;
     }
@@ -409,8 +466,10 @@ export const db = {
       return { user: profile };
     }
 
+    const existing = getLocalProfile(cleanEmail, this.getAllSubscriptions()[cleanEmail]);
     const localProfile: UserProfile = {
-      id: 'owner-' + Date.now().toString(36),
+      ...existing,
+      id: existing?.id || newLocalOwnerId(),
       fullName: cleanName,
       phone: cleanPhone,
       email: cleanEmail,
@@ -443,8 +502,8 @@ export const db = {
       return { user: profile };
     }
 
-    const fallbackProfile: UserProfile = {
-      id: 'owner-local',
+    const fallbackProfile: UserProfile = getLocalProfile(cleanEmail, this.getAllSubscriptions()[cleanEmail]) || {
+      id: newLocalOwnerId(),
       fullName: cleanEmail.split('@')[0] || 'User',
       phone: '-',
       email: cleanEmail,
@@ -535,7 +594,7 @@ export const db = {
 
   async fetchFromSupabase(userId?: string): Promise<{
     projects: Project[];
-    entries: ScheduleEntry[];
+    entries: ScheduleEntry[] | null;
     attendance: AttendanceRecord[];
     teamConnections: TeamConnection[];
     voiceMemos: VoiceMemoRecord[];
@@ -557,10 +616,12 @@ export const db = {
       verifiedTeam = { ownerId: currentUserId, connections };
       const allowedOwnerIds = new Set(this.getVisibleOwnerIds());
       const ownerIds = [...allowedOwnerIds];
+      const entryCacheVersionAtFetch = scheduleCacheVersion;
+      const hadPendingScheduleWrites = pendingScheduleWrites > 0;
+      const scheduleCacheIsCurrent = () =>
+        !hadPendingScheduleWrites && entryCacheVersionAtFetch === scheduleCacheVersion;
       const projQuery = supabase.from('projects').select('*').in('owner_id', ownerIds)
         .order('created_at', { ascending: true });
-      const entQuery = supabase.from('schedule_entries').select('*').in('owner_id', ownerIds)
-        .order('entry_date', { ascending: true }).order('created_at', { ascending: true });
       const attQuery = supabase.from('attendance').select('*').in('owner_id', ownerIds)
         .order('entry_date', { ascending: false });
       const voiceQuery = supabase.from('voice_memos').select('*').in('owner_id', ownerIds)
@@ -579,7 +640,7 @@ export const db = {
         { data: evidenceProfileRow, error: evidenceProfileErr },
       ] = await Promise.all([
         projQuery,
-        entQuery,
+        fetchScheduleRows(supabase, ownerIds),
         attQuery,
         voiceQuery,
         appraisalQuery,
@@ -614,7 +675,7 @@ export const db = {
       const mergedProjects = Array.from(projectMap.values());
 
       // MAP REMOTE ENTRIES KE STRUKTUR LENGKAP (TERMASUK suspendedDate, additionalTasks, pausePeriods, revisionCycles, dayStatusMap)
-      const remoteEntries = ((entData as any[]) || []).map((row) => {
+      const remoteEntries = (entData || []).map((row) => {
         const rawAddons = Array.isArray(row.additional_tasks)
           ? row.additional_tasks
           : Array.isArray(row.additionalTasks)
@@ -645,23 +706,23 @@ export const db = {
         updatedAt: row.updated_at || row.updatedAt || new Date().toISOString(),
         };
       }).filter((entry) => allowedOwnerIds.has(entry.ownerId || '')) as ScheduleEntry[];
+      remoteEntries.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
 
       // SMART TIMESTAMP MERGE (MENCEGAH STATUS 'tertunda' TERTEMPEL/KEMBALI KE STATUS LAMA):
       const localEntries = this.getEntries().filter((entry) =>
         allowedOwnerIds.has(entry.ownerId || '')
       );
       const entryMap = new Map<string, ScheduleEntry>();
+      const canMergeSchedule = entData !== null && scheduleCacheIsCurrent();
 
       // Masukkan remote terlebih dahulu
       remoteEntries.forEach((e) => entryMap.set(e.id, e));
 
       // Jika ada perubahan lokal yang lebih baru atau sama (misal user baru ubah ke 'tertunda'),
       // pertahankan status lokal agar tidak tertimpa data lama dari server!
-      localEntries.forEach((local) => {
+      if (canMergeSchedule) localEntries.forEach((local) => {
         const remote = entryMap.get(local.id);
-        if (!remote) {
-          entryMap.set(local.id, local);
-        } else {
+        if (remote) {
           const localTime = new Date(local.updatedAt || local.createdAt || 0).getTime();
           const remoteTime = new Date(remote.updatedAt || remote.createdAt || 0).getTime();
 
@@ -704,8 +765,6 @@ export const db = {
           }
         }
       });
-      const mergedEntries = Array.from(entryMap.values());
-
       // SAFE MERGE ABSENSI:
       const remoteAttendance = ((attData as any[]) || []).map((row) => ({
         id: row.id,
@@ -875,7 +934,8 @@ export const db = {
       this.saveVoiceMemos(mergedVoiceMemos);
       this.saveWorkAppraisals(mergedWorkAppraisals);
       this.saveProjects(mergedProjects);
-      this.saveEntries(mergedEntries);
+      const mergedEntries = canMergeSchedule && scheduleCacheIsCurrent() ? Array.from(entryMap.values()) : null;
+      if (mergedEntries) this.saveEntries(mergedEntries);
       this.saveAttendance(mergedAttendance);
 
       return {
@@ -1126,6 +1186,7 @@ export const db = {
   },
 
   saveEntries(entries: ScheduleEntry[]): void {
+    scheduleCacheVersion++;
     saveOwnerRecords(STORAGE_KEYS.ENTRIES, entries, this.getSavedSession()?.id);
   },
 
@@ -1176,7 +1237,7 @@ export const db = {
     this.saveEntries(updated);
 
     if (supabase) {
-      supabase
+      trackScheduleWrite(supabase
         .from('schedule_entries')
         .insert({
           id: newEntry.id,
@@ -1199,7 +1260,7 @@ export const db = {
         })
         .then(({ error }) => {
           if (error) console.warn('Supabase insert entry error:', error.message);
-        });
+        }));
     }
 
     return updated;
@@ -1261,13 +1322,13 @@ export const db = {
     this.saveEntries(updated);
 
     if (supabase) {
-      supabase
+      trackScheduleWrite(supabase
         .from('schedule_entries')
         .delete()
         .eq('id', id)
         .then(({ error }) => {
           if (error) console.error('Supabase delete entry error:', error);
-        });
+        }));
     }
 
     return updated;
@@ -1275,7 +1336,8 @@ export const db = {
 
   // --- 5. OPERASI TOLAK UKUR KERJA & KEHADIRAN ---
   getWorkPolicy(): WorkPolicy {
-    const raw = safeStorage.getItem(STORAGE_KEYS.WORK_POLICY);
+    const ownerId = this.getSavedSession()?.id;
+    const raw = ownerId ? safeStorage.getItem(`${STORAGE_KEYS.WORK_POLICY}:${ownerId}`) : null;
     if (!raw) return { ...DEFAULT_WORK_POLICY };
     try {
       const parsed = JSON.parse(raw);
@@ -1286,7 +1348,8 @@ export const db = {
   },
 
   saveWorkPolicy(policy: WorkPolicy): WorkPolicy {
-    safeStorage.setItem(STORAGE_KEYS.WORK_POLICY, JSON.stringify(policy));
+    const ownerId = this.getSavedSession()?.id;
+    if (ownerId) safeStorage.setItem(`${STORAGE_KEYS.WORK_POLICY}:${ownerId}`, JSON.stringify(policy));
     return policy;
   },
 
@@ -2013,16 +2076,21 @@ export const db = {
   },
   // --- 11. BANK IDE & CATATAN RENCANA (IDEAS TO CALENDAR) ---
   getIdeas(): IdeaItem[] {
+    const ownerId = this.getSavedSession()?.id;
+    if (!ownerId) return [];
     const raw = safeStorage.getItem(STORAGE_KEYS.IDEAS);
     if (!raw) return [];
     try {
-      return JSON.parse(raw);
+      const stored = JSON.parse(raw);
+      return Array.isArray(stored) ? stored.filter((idea) => idea?.ownerId === ownerId) : [];
     } catch {
       return [];
     }
   },
 
   saveIdea(idea: IdeaItem): void {
+    const ownerId = this.getSavedSession()?.id;
+    if (!ownerId || idea.ownerId !== ownerId) return;
     const list = this.getIdeas();
     const idx = list.findIndex((i) => i.id === idea.id);
     if (idx >= 0) {
@@ -2030,12 +2098,14 @@ export const db = {
     } else {
       list.unshift({ ...idea, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     }
-    safeStorage.setItem(STORAGE_KEYS.IDEAS, JSON.stringify(list));
+    saveOwnerRecords(STORAGE_KEYS.IDEAS, list, ownerId);
   },
 
   deleteIdea(id: string): void {
+    const ownerId = this.getSavedSession()?.id;
+    if (!ownerId) return;
     const list = this.getIdeas().filter((i) => i.id !== id);
-    safeStorage.setItem(STORAGE_KEYS.IDEAS, JSON.stringify(list));
+    saveOwnerRecords(STORAGE_KEYS.IDEAS, list, ownerId);
   },
 
   // --- 12. SISTEM LANGGANAN (TRIAL 7 HARI / INVITE 28 HARI / QRIS 30 HARI) ---
