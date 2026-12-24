@@ -275,6 +275,12 @@ export interface WorkEvidenceWorkspaceProfile {
 }
 
 // Sistem Report Hasil Pekerjaan & Penilaian Kinerja AI PRO (Adaptif Per Profesi/Divisi)
+export interface WorkEvidenceSheet {
+  id: string;
+  name: string;
+  columns: string[];
+}
+
 export interface WorkAppraisalRecord {
   id: string;
   ownerId: string;
@@ -282,6 +288,7 @@ export interface WorkAppraisalRecord {
   projectId?: string | null;
   evidenceFileUrl?: string;
   evidenceFileName?: string;
+  evidenceSheet?: WorkEvidenceSheet;
   jobRole: string;
   jobRoleLabel: string;
   division: string;

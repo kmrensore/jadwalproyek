@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { DEFAULT_WORK_POLICY, type WorkAppraisalRecord } from './types';
 import { getAttendanceDayOffName } from './holidays';
+import { packEvidenceMetrics, unpackEvidenceMetrics } from './workEvidence';
 
 // ============================================================================
 // DEFINISI TIPE & INTERFACE MANDIRI (MENCEGAH ERROR JIKA types.ts BELUM TER-UPDATE)
@@ -221,11 +222,12 @@ const safeStorage = {
       return null;
     }
   },
-  setItem(key: string, value: string): void {
+  setItem(key: string, value: string): boolean {
     try {
       window.localStorage.setItem(key, value);
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   },
   removeItem(key: string): void {
@@ -278,7 +280,7 @@ function saveOwnerRecords<T extends { ownerId?: string }>(
   key: string,
   records: T[],
   ownerId: string | undefined
-): void {
+): boolean {
   const ownedRecords = supabase && ownerId ? records.filter((record) => record.ownerId === ownerId) : records;
   const scope = new Set([ownerId, ...ownedRecords.map((record) => record.ownerId)]);
   let otherRecords: T[] = [];
@@ -288,7 +290,7 @@ function saveOwnerRecords<T extends { ownerId?: string }>(
       otherRecords = stored.filter((record) => record && !scope.has(record.ownerId));
     }
   } catch {}
-  safeStorage.setItem(key, JSON.stringify([...otherRecords, ...ownedRecords]));
+  return safeStorage.setItem(key, JSON.stringify([...otherRecords, ...ownedRecords]));
 }
 
 function packAdditionalTasksWithMeta(entry: Partial<ScheduleEntry>): ProjectAddonTask[] {
@@ -336,6 +338,35 @@ function unpackAdditionalTasksAndMeta(rawTasks: any): {
       metaItem?._metaDayStatusMap && typeof metaItem._metaDayStatusMap === 'object'
         ? metaItem._metaDayStatusMap
         : {},
+  };
+}
+
+function workAppraisalPayload(record: WorkAppraisalRecord) {
+  return {
+    id: record.id,
+    owner_id: record.ownerId,
+    owner_name: record.ownerName,
+    project_id: record.projectId || null,
+    job_role: record.jobRole,
+    job_role_label: record.jobRoleLabel,
+    division: record.division,
+    report_title: record.reportTitle,
+    period_date: record.periodDate,
+    metrics: packEvidenceMetrics(record),
+    link_url: record.linkUrl || null,
+    screenshot_url: /^https?:\/\//i.test(record.evidenceFileUrl || record.screenshotUrl || '')
+      ? (record.evidenceFileUrl || record.screenshotUrl)
+      : null,
+    screenshot_name: record.evidenceFileName || record.screenshotName,
+    notes: record.notes || '',
+    score: record.score,
+    grade: record.grade,
+    executive_summary: record.executiveSummary,
+    industry_benchmark_review: record.industryBenchmarkReview,
+    strengths: record.strengths,
+    improvements: record.improvements,
+    tactical_recommendations: record.tacticalRecommendations,
+    created_at: record.createdAt,
   };
 }
 
@@ -825,7 +856,7 @@ export const db = {
         division: row.division || 'Umum',
         reportTitle: row.report_title || 'Bukti Kerja',
         periodDate: row.period_date || new Date().toISOString().slice(0, 10),
-        metrics: row.metrics || {},
+        ...unpackEvidenceMetrics(row.metrics, row.evidence_sheet),
         linkUrl: row.link_url || undefined,
         screenshotUrl: row.evidence_file_url || row.screenshot_url || undefined,
         screenshotName: row.evidence_file_name || row.screenshot_name || undefined,
@@ -898,12 +929,17 @@ export const db = {
           }
         : null;
 
-      if (remoteEvidenceProfile) {
+      const localEvidenceProfile = this.getWorkEvidenceProfile(currentUserId);
+      const evidenceProfile = remoteEvidenceProfile && (
+        !localEvidenceProfile || Date.parse(remoteEvidenceProfile.createdAt) >= Date.parse(localEvidenceProfile.createdAt)
+      ) ? remoteEvidenceProfile : localEvidenceProfile;
+
+      if (evidenceProfile && evidenceProfile === remoteEvidenceProfile) {
         let profiles: Record<string, WorkEvidenceWorkspaceProfile> = {};
         try {
           profiles = JSON.parse(safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE) || '{}');
         } catch {}
-        if (currentUserId) profiles[currentUserId] = remoteEvidenceProfile;
+        profiles[currentUserId] = evidenceProfile;
         safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles));
       }
 
@@ -921,7 +957,7 @@ export const db = {
         teamConnections: connections,
         voiceMemos: mergedVoiceMemos,
         workAppraisals: mergedWorkAppraisals,
-        workEvidenceProfile: remoteEvidenceProfile,
+        workEvidenceProfile: evidenceProfile,
       };
     } catch (err) {
       console.error('Supabase connection error:', err);
@@ -1870,8 +1906,8 @@ export const db = {
     }
   },
 
-  saveWorkAppraisals(records: WorkAppraisalRecord[]): void {
-    saveOwnerRecords(STORAGE_KEYS.WORK_APPRAISALS, records, this.getSavedSession()?.id);
+  saveWorkAppraisals(records: WorkAppraisalRecord[]): boolean {
+    return saveOwnerRecords(STORAGE_KEYS.WORK_APPRAISALS, records, this.getSavedSession()?.id);
   },
 
   async uploadWorkEvidence(
@@ -1907,44 +1943,28 @@ export const db = {
 
   addWorkAppraisal(record: WorkAppraisalRecord): WorkAppraisalRecord[] {
     const current = this.getWorkAppraisals();
-    const updated = [record, ...current.filter((r) => r.id !== record.id)];
+    const updated = [record, ...current.filter((item) => item.id !== record.id)];
     this.saveWorkAppraisals(updated);
 
     if (supabase) {
-      supabase
-        .from('work_appraisals')
-        .upsert({
-          id: record.id,
-          owner_id: record.ownerId,
-          owner_name: record.ownerName,
-          project_id: record.projectId || null,
-          job_role: record.jobRole,
-          job_role_label: record.jobRoleLabel,
-          division: record.division,
-          report_title: record.reportTitle,
-          period_date: record.periodDate,
-          metrics: record.metrics,
-          link_url: record.linkUrl,
-          screenshot_url: /^https?:\/\//i.test(record.evidenceFileUrl || record.screenshotUrl || '')
-            ? (record.evidenceFileUrl || record.screenshotUrl)
-            : null,
-          screenshot_name: record.evidenceFileName || record.screenshotName,
-          notes: record.notes,
-          score: record.score,
-          grade: record.grade,
-          executive_summary: record.executiveSummary,
-          industry_benchmark_review: record.industryBenchmarkReview,
-          strengths: record.strengths,
-          improvements: record.improvements,
-          tactical_recommendations: record.tacticalRecommendations,
-          created_at: record.createdAt,
-        })
-        .then(({ error }) => {
-          if (error) console.warn('Supabase work_appraisals sync notice:', error.message);
-        });
+      supabase.from('work_appraisals').upsert(workAppraisalPayload(record)).then(({ error }) => {
+        if (error) console.warn('Supabase work_appraisals sync notice:', error.message);
+      });
     }
-
     return updated;
+  },
+
+  async saveWorkEvidenceRow(record: WorkAppraisalRecord): Promise<void> {
+    if (this.getSavedSession()?.id !== record.ownerId) throw new Error('Sesi pengguna berubah.');
+    if (supabase) {
+      const { error } = await supabase.from('work_appraisals').upsert(workAppraisalPayload(record));
+      if (error) throw new Error(error.message);
+    }
+    if (this.getSavedSession()?.id !== record.ownerId) throw new Error('Sesi pengguna berubah.');
+    const records = [record, ...this.getWorkAppraisals().filter((item) => item.id !== record.id)];
+    if (!this.saveWorkAppraisals(records) && !supabase) {
+      throw new Error('Penyimpanan browser penuh atau tidak tersedia.');
+    }
   },
 
   getWorkEvidenceProfile(ownerId: string): WorkEvidenceWorkspaceProfile | null {
@@ -1958,16 +1978,10 @@ export const db = {
     }
   },
 
-  saveWorkEvidenceProfile(profile: WorkEvidenceWorkspaceProfile): WorkEvidenceWorkspaceProfile {
-    let profiles: Record<string, WorkEvidenceWorkspaceProfile> = {};
-    try {
-      profiles = JSON.parse(safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE) || '{}');
-    } catch {}
-    profiles[profile.ownerId] = profile;
-    safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles));
-
+  async saveWorkEvidenceProfile(profile: WorkEvidenceWorkspaceProfile): Promise<WorkEvidenceWorkspaceProfile> {
+    if (this.getSavedSession()?.id !== profile.ownerId) throw new Error('Sesi pengguna berubah.');
     if (supabase) {
-      supabase
+      const { error } = await supabase
         .from('work_evidence_profiles')
         .upsert({
           id: profile.id,
@@ -1982,10 +1996,17 @@ export const db = {
           accent_color: profile.accentColor,
           fields: profile.fields,
           created_at: profile.createdAt,
-        }, { onConflict: 'owner_id' })
-        .then(({ error }) => {
-          if (error) console.warn('Supabase work evidence profile sync notice:', error.message);
-        });
+        }, { onConflict: 'owner_id' });
+      if (error) throw new Error(error.message);
+    }
+    if (this.getSavedSession()?.id !== profile.ownerId) throw new Error('Sesi pengguna berubah.');
+    let profiles: Record<string, WorkEvidenceWorkspaceProfile> = {};
+    try {
+      profiles = JSON.parse(safeStorage.getItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE) || '{}');
+    } catch {}
+    profiles[profile.ownerId] = profile;
+    if (!safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles)) && !supabase) {
+      throw new Error('Penyimpanan browser tidak tersedia.');
     }
     return profile;
   },

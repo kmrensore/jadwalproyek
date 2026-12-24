@@ -84,8 +84,10 @@ import {
   Send,
 } from 'lucide-react';
 import AuthPage from './AuthPage';
-import { geminiImage, requestGemini } from './gemini';
+import { requestGemini } from './gemini';
 import { getAttendanceDayOffName, getHolidayInfo } from './holidays';
+import { WorkEvidenceCapture } from './WorkEvidenceCapture';
+import { getEvidenceLayout, getEvidenceMetric, getEvidenceMetricLabels } from './workEvidence';
 import {
   SubscriptionModal,
   SubscriptionPaywallGate,
@@ -93,7 +95,7 @@ import {
   isSubscriptionLocked,
 } from './SubscriptionModal';
 import { PROJECT_COLORS, DEFAULT_WORK_POLICY, type WorkAppraisalRecord } from './types';
-import type { SubscriptionInfo, TeamConnection, WorkEvidenceWorkspaceProfile, WorkEvidenceField } from './types';
+import type { SubscriptionInfo, TeamConnection, WorkEvidenceWorkspaceProfile } from './types';
 // Definisi mandiri EntryStatus di App.tsx agar bebas error jika types.ts lokal belum di-update
 export type EntryStatus = 'belum_mulai' | 'berjalan' | 'tertunda' | 'selesai';
 
@@ -1412,35 +1414,18 @@ export default function App() {
   // STATE SISTEM REPORT HASIL PEKERJAAN & PENILAIAN KINERJA AI PRO
   // ==========================================================================
   const [reportActiveView, setReportActiveView] = useState<'work_appraisal' | 'attendance_summary'>('work_appraisal');
-  const [appraisalJobRole, setAppraisalJobRole] = useState<string>('video_editor');
-  const [appraisalCustomRole, setAppraisalCustomRole] = useState<string>('');
-  const [appraisalDivision, setAppraisalDivision] = useState<string>('Media Sosial & Konten Kreatif');
-  const [appraisalTitle, setAppraisalTitle] = useState<string>('Report Hasil Video Reels/Shorts Kampanye');
-  const [appraisalPeriodDate, setAppraisalPeriodDate] = useState<string>(() => getTodayDateStr());
-  const [appraisalLinkUrl, setAppraisalLinkUrl] = useState<string>('https://instagram.com/reels/');
-  const [appraisalScreenshotUrl, setAppraisalScreenshotUrl] = useState<string | null>(null);
-  const [appraisalScreenshotName, setAppraisalScreenshotName] = useState<string>('');
-  const [appraisalNotes, setAppraisalNotes] = useState<string>('Video menggunakan teknik pacing cut cepat, hook 3 detik awal, dan visual color grading kontras.');
-  const [evidenceProjectId, setEvidenceProjectId] = useState<string>('');
-  const [evidenceUploadFile, setEvidenceUploadFile] = useState<File | null>(null);
   const [workEvidenceProfile, setWorkEvidenceProfile] = useState<WorkEvidenceWorkspaceProfile | null>(null);
   const [evidenceSetupDivision, setEvidenceSetupDivision] = useState<string>('');
   const [evidenceSetupRole, setEvidenceSetupRole] = useState<string>('');
   const [evidenceSetupOutput, setEvidenceSetupOutput] = useState<string>('');
-  const [evidenceDynamicValues, setEvidenceDynamicValues] = useState<Record<string, string>>({});
-  const [evidenceSearchQuery, setEvidenceSearchQuery] = useState<string>('');
+  const [isEditingEvidenceLayout, setIsEditingEvidenceLayout] = useState(false);
+  const [isSavingEvidenceLayout, setIsSavingEvidenceLayout] = useState(false);
   const [editingEvidenceRecord, setEditingEvidenceRecord] = useState<WorkAppraisalRecord | null>(null);
   const [editEvidenceTitle, setEditEvidenceTitle] = useState<string>('');
   const [editEvidenceDate, setEditEvidenceDate] = useState<string>('');
   const [editEvidenceLink, setEditEvidenceLink] = useState<string>('');
   const [editEvidenceNotes, setEditEvidenceNotes] = useState<string>('');
   const [editEvidenceMetrics, setEditEvidenceMetrics] = useState<Record<string, string>>({});
-  const [isGeneratingEvidenceLayout, setIsGeneratingEvidenceLayout] = useState<boolean>(false);
-  const [isAnalyzingEvidenceScreenshot, setIsAnalyzingEvidenceScreenshot] = useState<boolean>(false);
-  const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Metrik Spesifik Per Role
-  const [isEvaluatingAppraisal, setIsEvaluatingAppraisal] = useState<boolean>(false);
   const [savedAppraisals, setSavedAppraisals] = useState<WorkAppraisalRecord[]>(() =>
     (db as any).getWorkAppraisals ? (db as any).getWorkAppraisals() : []
   );
@@ -1936,6 +1921,11 @@ export default function App() {
     setIsNewIdeaModalOpen(false);
     setIsMobileNotesViewingDetail(false);
     setIsPolicyModalOpen(false);
+    setIsEditingEvidenceLayout(false);
+    setEvidenceSetupDivision('');
+    setEvidenceSetupRole('');
+    setEvidenceSetupOutput('');
+    setEditingEvidenceRecord(null);
     if (!currentUserId) {
       setIdeas([]);
       setWorkPolicy(DEFAULT_WORK_POLICY);
@@ -4912,403 +4902,46 @@ export default function App() {
   // ==========================================================================
   // HANDLERS SISTEM REPORT HASIL PEKERJAAN & PENILAIAN AI PRO
   // ==========================================================================
-  const handleRoleSelectionChange = (newRole: string) => {
-    setAppraisalJobRole(newRole);
-    const found = APPRAISAL_ROLES.find((r) => r.id === newRole);
-    if (found && newRole !== 'custom') {
-      setAppraisalDivision(found.defaultDivision);
-      if (newRole === 'video_editor') {
-        setAppraisalTitle('Report Hasil Video Reels/Shorts Kampanye');
-        setAppraisalLinkUrl('https://instagram.com/reels/');
-        setAppraisalNotes('Pacing video dinamis dengan retention rate tinggi di atas rata-rata benchmark.');
-      } else if (newRole === 'sales_marketing') {
-        setAppraisalTitle('Closing Kontrak Penjualan Produk Komersial');
-        setAppraisalLinkUrl('https://crm.company.com/deal/8842');
-        setAppraisalNotes('Negosiasi berhasil menghasilkan closing di atas target bulanan.');
-      } else if (newRole === 'site_engineer') {
-        setAppraisalTitle('Laporan Progres Fisik Pekerjaan Lapangan');
-        setAppraisalLinkUrl('https://drive.google.com/drive/folders/dokumentasi-proyek');
-        setAppraisalNotes('Pekerjaan fisik selesai lebih cepat dari jadwal rencana kurva-S.');
-      } else if (newRole === 'software_dev') {
-        setAppraisalTitle('Deployment Fitur Modul & Optimasi Sistem');
-        setAppraisalLinkUrl('https://github.com/company/project/pull/42');
-        setAppraisalNotes('Modul teruji stabil dengan automated testing dan zero critical bugs.');
-      }
-    }
+  const openEvidenceLayout = () => {
+    if (!workEvidenceProfile) return;
+    setEvidenceSetupDivision(workEvidenceProfile.division);
+    setEvidenceSetupRole(workEvidenceProfile.roleDescription);
+    setEvidenceSetupOutput(workEvidenceProfile.outputDescription);
+    setIsEditingEvidenceLayout(true);
   };
 
-  const analyzeEvidenceScreenshot = async (dataUrl: string, file: File) => {
-    if (!isSupabaseConfigured) return;
-    const fields = workEvidenceProfile?.fields || [];
-
-    setIsAnalyzingEvidenceScreenshot(true);
-    showToast('Gemini sedang membaca angka, teks, dan detail pada screenshot...');
-
-    try {
-      const response = await requestGemini({
-        contents: [{
-          parts: [
-            {
-              text: `Anda adalah mesin OCR dan Vision AI untuk bukti pekerjaan.
-Baca seluruh teks dan angka pada screenshot secara teliti. Jangan mengarang angka.
-Divisi: ${workEvidenceProfile?.division || appraisalDivision}
-Jabatan: ${workEvidenceProfile?.roleDescription || ''}
-Output pekerjaan: ${workEvidenceProfile?.outputDescription || ''}
-Nama file: ${file.name}
-Field dashboard: ${JSON.stringify(fields)}
-Ekstrak judul konten, platform, periode/tanggal, views/tayangan, likes, komentar, followers, reach, engagement, retention, hook rate, nilai transaksi, prospek, closing, progres fisik, lokasi, link/URL, serta metrik relevan lainnya.
-Kembalikan JSON valid tanpa markdown:
-{
- "reportTitle": "judul deliverable yang terbaca atau dapat disimpulkan",
- "notes": "ringkasan hasil, pencapaian, dan detail penting",
- "linkUrl": "URL lengkap jika terlihat, selain itu kosong",
- "periodDate": "YYYY-MM-DD jika tanggal terlihat, selain itu kosong",
- "dynamicValues": { "key_field": "nilai yang cocok" },
- "analysis": { "detectedPlatform": "", "summary": "", "metrics": { "label": "nilai" } }
-}
-Gunakan key persis dari field dashboard pada dynamicValues. Kosongkan nilai yang tidak terbaca.`,
-            },
-            await geminiImage(file, dataUrl),
-          ],
-        }],
-      });
-
-      if (!response.ok) throw new Error(`Gemini Vision API ${response.status}`);
-      const payload = await response.json();
-      const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const extracted = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
-
-      if (typeof extracted.reportTitle === 'string' && extracted.reportTitle.trim()) {
-        setAppraisalTitle(extracted.reportTitle.trim());
-      }
-      if (typeof extracted.notes === 'string' && extracted.notes.trim()) {
-        setAppraisalNotes(extracted.notes.trim());
-      }
-      if (typeof extracted.linkUrl === 'string' && /^https?:\/\//i.test(extracted.linkUrl.trim())) {
-        setAppraisalLinkUrl(extracted.linkUrl.trim());
-      }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(extracted.periodDate || '')) {
-        setAppraisalPeriodDate(extracted.periodDate);
-      }
-
-      setEvidenceDynamicValues((previous) => {
-        const next = { ...previous };
-        if (extracted.dynamicValues && typeof extracted.dynamicValues === 'object') {
-          fields.forEach((field) => {
-            const value = extracted.dynamicValues[field.key];
-            if (typeof value === 'string' && value.trim()) next[field.key] = value.trim();
-          });
-          Object.entries(extracted.dynamicValues).forEach(([key, value]) => {
-            if (typeof value === 'string' && value.trim() && !next[key]) next[key] = value.trim();
-          });
-        }
-
-        if (extracted.analysis?.metrics && typeof extracted.analysis.metrics === 'object') {
-          fields.forEach((field) => {
-            const matchingKey = Object.keys(extracted.analysis.metrics).find((label) =>
-              label.toLowerCase().includes(field.label.toLowerCase()) ||
-              field.label.toLowerCase().includes(label.toLowerCase())
-            );
-            if (matchingKey && String(extracted.analysis.metrics[matchingKey]).trim()) {
-              next[field.key] = String(extracted.analysis.metrics[matchingKey]).trim();
-            }
-          });
-        }
-        return next;
-      });
-
-      const detectedCount = extracted.dynamicValues && typeof extracted.dynamicValues === 'object'
-        ? Object.keys(extracted.dynamicValues).length
-        : 0;
-      showToast(`Screenshot berhasil dibaca: ${detectedCount} data terdeteksi`);
-    } catch (error) {
-      console.warn('Gemini evidence screenshot analysis failed:', error);
-      showToast('Screenshot tersimpan, tetapi AI belum dapat membaca isinya.');
-    } finally {
-      setIsAnalyzingEvidenceScreenshot(false);
-    }
-  };
-
-  const handleAppraisalScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('File harus berupa gambar (JPG, PNG, WEBP)');
-      return;
-    }
-    setEvidenceUploadFile(file);
-    setAppraisalScreenshotName(file.name);
-    const reader = new FileReader();
-    reader.onload = async (uploadEvent) => {
-      const result = uploadEvent.target?.result as string;
-      setAppraisalScreenshotUrl(result);
-      await analyzeEvidenceScreenshot(result, file);
-      if (currentUser && (db as any).uploadWorkEvidence) {
-        const upload = await (db as any).uploadWorkEvidence(file, currentUser.id);
-        if (upload.url) {
-          setAppraisalScreenshotUrl(upload.url);
-          showToast(`Bukti gambar "${file.name}" berhasil diunggah ke penyimpanan!`);
-        } else {
-          showToast(upload.error || 'Bukti belum bisa sinkron ke Supabase, tersimpan lokal sementara');
-        }
-      } else {
-        showToast(`Bukti gambar "${file.name}" tersimpan lokal!`);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const generateWorkEvidenceLayout = async () => {
-    if (!currentUser) return;
-    if (!evidenceSetupDivision.trim() || !evidenceSetupRole.trim() || !evidenceSetupOutput.trim()) {
-      showToast('Lengkapi divisi, nama divisi/jabatan, dan output pekerjaan terlebih dahulu');
-      return;
-    }
-
-    setIsGeneratingEvidenceLayout(true);
-    const fallbackFields: WorkEvidenceField[] = /sales|marketing|prospek|closing/i.test(
-      `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
-    )
-      ? [
-          { key: 'prospects', label: 'Jumlah Prospek Aktif', type: 'number', required: true },
-          { key: 'deals', label: 'Closing / Deal Tuntas', type: 'number', required: true },
-          { key: 'revenue', label: 'Nilai Transaksi / Omzet', type: 'text', required: true },
-          { key: 'followUp', label: 'Jadwal Follow-Up', type: 'text', required: false },
-        ]
-      : /video|sosial|social|konten|creator|media/i.test(
-          `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
-        )
-        ? [
-            { key: 'views', label: 'Jumlah Tayangan', type: 'number', required: true },
-            { key: 'engagement', label: 'Engagement / Interaksi', type: 'number', required: false },
-            { key: 'retention', label: 'Retention Penonton (%)', type: 'number', required: false },
-            { key: 'platform', label: 'Platform Publikasi', type: 'text', required: true },
-          ]
-        : /lapangan|proyek|konstruksi|site|engineering/i.test(
-            `${evidenceSetupDivision} ${evidenceSetupRole} ${evidenceSetupOutput}`
-          )
-          ? [
-              { key: 'progress', label: 'Progres Fisik (%)', type: 'number', required: true },
-              { key: 'location', label: 'Lokasi / Area Kerja', type: 'text', required: true },
-              { key: 'workers', label: 'Jumlah Pekerja', type: 'number', required: false },
-              { key: 'safety', label: 'Status K3 / Kendala', type: 'text', required: false },
-            ]
-          : [
-              { key: 'target', label: 'Target Pekerjaan', type: 'text', required: true },
-              { key: 'result', label: 'Hasil Capaian', type: 'text', required: true },
-              { key: 'deliverable', label: 'Nama Deliverable', type: 'text', required: true },
-              { key: 'verification', label: 'Status Verifikasi', type: 'text', required: false },
-            ];
-
-    let generated: Partial<WorkEvidenceWorkspaceProfile> = {};
-
-    if (isSupabaseConfigured) {
-      try {
-        const response = await requestGemini({
-          contents: [{
-            parts: [{
-              text: `Anda adalah pengatur dashboard BuktiKerja. Buat konfigurasi JSON untuk divisi berikut:
-Divisi: ${evidenceSetupDivision}
-Jabatan/nama divisi: ${evidenceSetupRole}
-Output pekerjaan: ${evidenceSetupOutput}
-Kembalikan JSON valid tanpa markdown dengan properti:
-dashboardTitle, dashboardSubtitle, analysisPrompt, accentColor (violet|emerald|amber|indigo|rose),
-fields berupa array {key,label,type(required text|number|link),required}.
-Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang relevan.`,
-            }],
-          }],
-        });
-        if (!response.ok) throw new Error(`Gemini API ${response.status}`);
-        const payload = await response.json();
-        const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        generated = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
-      } catch (error) {
-        console.warn('Gemini evidence layout fallback:', error);
-      }
-    }
-
-    const normalizedFields = Array.isArray(generated.fields) && generated.fields.length > 0
-      ? generated.fields
-      : fallbackFields;
-
+  const saveEvidenceLayout = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!currentUser || isSavingEvidenceLayout) return;
+    const division = evidenceSetupDivision.trim();
+    const role = evidenceSetupRole.trim();
+    const output = evidenceSetupOutput.trim();
+    if (!division || !role) return;
     const profile: WorkEvidenceWorkspaceProfile = {
       id: `evidence-profile-${currentUser.id}`,
       ownerId: currentUser.id,
       ownerName: currentUser.fullName,
-      division: evidenceSetupDivision.trim(),
-      roleDescription: evidenceSetupRole.trim(),
-      outputDescription: evidenceSetupOutput.trim(),
-      dashboardTitle: generated.dashboardTitle?.trim() || `Dashboard ${evidenceSetupDivision.trim()}`,
-      dashboardSubtitle: generated.dashboardSubtitle?.trim() || `Bukti dan performa ${evidenceSetupOutput.trim()}`,
-      analysisPrompt: generated.analysisPrompt?.trim() ||
-        `Analisis bukti pekerjaan untuk divisi ${evidenceSetupDivision.trim()}, identifikasi capaian, risiko, dan aksi prioritas.`,
-      accentColor: (generated.accentColor && ['violet', 'emerald', 'amber', 'indigo', 'rose'].includes(generated.accentColor))
-        ? generated.accentColor as WorkEvidenceWorkspaceProfile['accentColor']
-        : 'violet',
-      fields: normalizedFields,
+      division,
+      roleDescription: role,
+      outputDescription: output,
+      dashboardTitle: `Bukti Kerja ${division}`,
+      dashboardSubtitle: role,
+      analysisPrompt: '',
+      accentColor: 'violet',
+      fields: getEvidenceLayout(division, role, output),
       createdAt: new Date().toISOString(),
     };
-
-    (db as any).saveWorkEvidenceProfile(profile);
-    setWorkEvidenceProfile(profile);
-    setEvidenceDynamicValues({});
-    setIsGeneratingEvidenceLayout(false);
-    showToast(generated.dashboardTitle ? 'Dashboard Bukti Kerja berhasil dibuat oleh Gemini AI' : 'Dashboard Bukti Kerja berhasil disiapkan');
-  };
-
-  const handleRunWorkAppraisal = async () => {
-    if (!currentUser || isEvaluatingAppraisal) return;
-
-    if (!appraisalTitle.trim() && !appraisalScreenshotUrl && !appraisalLinkUrl && !appraisalNotes.trim()) {
-      showToast('Harap isi judul deliverable atau sertakan tangkapan layar / tautan karya Anda');
-      return;
-    }
-
-    setIsEvaluatingAppraisal(true);
-
-    const title = appraisalTitle.trim() || `Report Kinerja ${formatDateShortIndo(appraisalPeriodDate)}`;
-    const roleName = appraisalJobRole === 'custom'
-      ? (appraisalCustomRole.trim() || 'Spesialis Kustom')
-      : APPRAISAL_ROLES.find((role) => role.id === appraisalJobRole)?.label || 'Pekerja Profesional';
-
-    const providedMetrics: Record<string, string | number> = {};
-    workEvidenceProfile?.fields.forEach((field) => {
-      const value = evidenceDynamicValues[field.key]?.trim();
-      if (value) providedMetrics[field.label] = value;
-    });
-    const project = projects.find((item) => item.id === evidenceProjectId && (!item.ownerId || item.ownerId === currentUser.id));
-    const relatedTask = entries.find((entry) =>
-      entry.ownerId === currentUser.id && entry.date === appraisalPeriodDate &&
-      (!project || entry.projectId === project.id)
-    );
-    const relatedAttendance = attendance.find((record) =>
-      record.ownerId === currentUser.id && record.date === appraisalPeriodDate && record.type === 'hadir'
-    );
-    const metrics: Record<string, string | number> = {
-      ...providedMetrics,
-      'Profesi & Divisi': `${roleName} • ${appraisalDivision}`,
-      'Periode Pelaksanaan': formatDateShortIndo(appraisalPeriodDate),
-    };
-    if (project) metrics['Proyek Terkait'] = project.name;
-    if (relatedTask) metrics['Keterkaitan Proyek'] = relatedTask.title;
-    if (relatedAttendance?.checkInTime && relatedAttendance.checkOutTime && relatedAttendance.workDurationHours > 0) {
-      metrics['Jam Kerja Efektif'] = `${relatedAttendance.workDurationHours} Jam (${relatedAttendance.checkInTime} s/d ${relatedAttendance.checkOutTime})`;
-    }
-
-    let assessment: Pick<WorkAppraisalRecord, 'score' | 'grade' | 'executiveSummary' | 'industryBenchmarkReview' |
-      'strengths' | 'improvements' | 'tacticalRecommendations'> = {
-      score: 0,
-      grade: 'belum_dinilai',
-      executiveSummary: 'Bukti kerja tersimpan. Penilaian AI belum tersedia.',
-      industryBenchmarkReview: '',
-      strengths: [],
-      improvements: [],
-      tacticalRecommendations: [],
-    };
-    const hasEvidence = Boolean(appraisalScreenshotUrl || appraisalLinkUrl.trim() || appraisalNotes.trim() ||
-      Object.keys(providedMetrics).length);
-
+    setIsSavingEvidenceLayout(true);
     try {
-      if (isSupabaseConfigured && hasEvidence) {
-        showToast('Gemini sedang menganalisis bukti kerja...');
-        try {
-          let screenshotInlineData: { inline_data: { mime_type: string; data: string } } | null = null;
-          if (evidenceUploadFile) {
-            const dataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result || ''));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(evidenceUploadFile);
-            });
-            screenshotInlineData = await geminiImage(evidenceUploadFile, dataUrl);
-          }
-
-          const geminiPrompt = [
-            workEvidenceProfile?.analysisPrompt || 'Analisis bukti pekerjaan secara objektif.',
-            `Divisi: ${workEvidenceProfile?.division || appraisalDivision}`,
-            `Jabatan: ${workEvidenceProfile?.roleDescription || roleName}`,
-            `Output pekerjaan: ${workEvidenceProfile?.outputDescription || title}`,
-            `Judul bukti: ${title}`,
-            `Tautan: ${appraisalLinkUrl || '-'}`,
-            `Catatan: ${appraisalNotes || '-'}`,
-            `Metrik: ${JSON.stringify(metrics)}`,
-            screenshotInlineData ? 'Lampiran screenshot disertakan. Bacalah angka dan teks pada gambar, gunakan hanya data yang terbaca, dan jangan mengarang.' : 'Tidak ada lampiran gambar baru.',
-            'Gunakan hanya data yang tersedia. Jangan menyatakan angka atau bukti terverifikasi tanpa dasar. Jika data tidak cukup dinilai, kembalikan score dan grade bernilai null.',
-            'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100 atau null), grade (A+|A|B+|B|C atau null), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
-          ].join('\n');
-
-          const geminiResponse = await requestGemini({
-            contents: [{
-              parts: [
-                { text: geminiPrompt },
-                ...(screenshotInlineData ? [screenshotInlineData] : []),
-              ],
-            }],
-          });
-
-          if (!geminiResponse.ok) throw new Error(`Gemini API ${geminiResponse.status}`);
-          const geminiPayload = await geminiResponse.json();
-          const geminiText = geminiPayload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          const analysis = JSON.parse(
-            geminiText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
-          );
-          const validGrades = ['A+', 'A', 'B+', 'B', 'C'] as const;
-          const grade = validGrades.find((value) => value === analysis.grade);
-          if (typeof analysis.score === 'number' && Number.isFinite(analysis.score) &&
-              analysis.score >= 0 && analysis.score <= 100 && grade) {
-            const textItems = (value: unknown): string[] =>
-              Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
-            assessment = {
-              score: Math.round(analysis.score),
-              grade,
-              executiveSummary: typeof analysis.executiveSummary === 'string' ? analysis.executiveSummary : '',
-              industryBenchmarkReview: typeof analysis.industryBenchmarkReview === 'string' ? analysis.industryBenchmarkReview : '',
-              strengths: textItems(analysis.strengths),
-              improvements: textItems(analysis.improvements),
-              tacticalRecommendations: textItems(analysis.tacticalRecommendations),
-            };
-          }
-        } catch (geminiError) {
-          console.warn('Gemini evidence analysis fallback:', geminiError);
-        }
+      setWorkEvidenceProfile(await db.saveWorkEvidenceProfile(profile));
+      setIsEditingEvidenceLayout(false);
+      showToast('Dashboard Bukti Kerja diperbarui.');
+    } catch (error) {
+      if (db.getSavedSession()?.id === profile.ownerId) {
+        showToast(error instanceof Error ? `Gagal menyimpan dashboard. ${error.message}` : 'Gagal menyimpan dashboard.');
       }
-
-      if (db.getSavedSession()?.id !== currentUser.id) return;
-      const newRecord: WorkAppraisalRecord = {
-        id: 'appraisal-' + Date.now().toString(36),
-        ownerId: currentUser.id,
-        ownerName: currentUser.fullName,
-        projectId: project?.id || null,
-        evidenceFileUrl: /^https?:\/\//i.test(appraisalScreenshotUrl || '') ? (appraisalScreenshotUrl || undefined) : undefined,
-        evidenceFileName: evidenceUploadFile?.name || appraisalScreenshotName || undefined,
-        jobRole: appraisalJobRole,
-        jobRoleLabel: roleName,
-        division: appraisalDivision,
-        reportTitle: title,
-        periodDate: appraisalPeriodDate,
-        metrics,
-        linkUrl: appraisalLinkUrl || undefined,
-        screenshotUrl: appraisalScreenshotUrl || undefined,
-        screenshotName: appraisalScreenshotName || undefined,
-        notes: appraisalNotes || undefined,
-        ...assessment,
-        createdAt: new Date().toISOString(),
-      };
-
-      setSavedAppraisals(db.addWorkAppraisal(newRecord));
-      setCurrentAppraisal(newRecord);
-      setEvidenceDynamicValues({});
-      setEvidenceUploadFile(null);
-      setAppraisalScreenshotUrl(null);
-      setAppraisalScreenshotName('');
-      setAppraisalLinkUrl('');
-      setAppraisalNotes('');
-      setEvidenceProjectId('');
-      showToast(assessment.grade === 'belum_dinilai'
-        ? 'Bukti kerja tersimpan. Penilaian AI belum tersedia.'
-        : 'Bukti kerja dan hasil analisis Gemini tersimpan.');
     } finally {
-      setIsEvaluatingAppraisal(false);
+      setIsSavingEvidenceLayout(false);
     }
   };
 
@@ -5318,20 +4951,16 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     setEditEvidenceDate(record.periodDate);
     setEditEvidenceLink(record.linkUrl || '');
     setEditEvidenceNotes(record.notes || '');
-    const metricValues: Record<string, string> = {};
-    workEvidenceProfile?.fields.forEach((field) => {
-      metricValues[field.key] = String(record.metrics[field.label] || '');
-    });
-    setEditEvidenceMetrics(metricValues);
+    setEditEvidenceMetrics(Object.fromEntries(getEvidenceMetricLabels(record).map((label) => [
+      label, String(getEvidenceMetric(record, label) ?? ''),
+    ])));
   };
 
-  const saveEditedEvidence = () => {
-    if (!editingEvidenceRecord) return;
-    const nextMetrics: Record<string, string | number> = { ...editingEvidenceRecord.metrics };
-    workEvidenceProfile?.fields.forEach((field) => {
-      const value = editEvidenceMetrics[field.key]?.trim();
-      if (value) nextMetrics[field.label] = value;
-    });
+  const saveEditedEvidence = async () => {
+    if (!editingEvidenceRecord || editingEvidenceRecord.ownerId !== currentUser?.id) return;
+    const nextMetrics = Object.fromEntries(getEvidenceMetricLabels(editingEvidenceRecord)
+      .map((label) => [label, editEvidenceMetrics[label]?.trim()])
+      .filter((entry): entry is [string, string] => Boolean(entry[1])));
 
     const updatedRecord: WorkAppraisalRecord = {
       ...editingEvidenceRecord,
@@ -5342,10 +4971,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       metrics: nextMetrics,
     };
 
-    if ((db as any).addWorkAppraisal) {
-      const updated = (db as any).addWorkAppraisal(updatedRecord);
-      setSavedAppraisals(updated);
+    try {
+      await db.saveWorkEvidenceRow(updatedRecord);
+    } catch (error) {
+      if (db.getSavedSession()?.id === updatedRecord.ownerId) {
+        showToast(error instanceof Error ? `Gagal menyimpan perubahan. ${error.message}` : 'Gagal menyimpan perubahan.');
+      }
+      return;
     }
+    setSavedAppraisals((previous) => previous.map((record) => record.id === updatedRecord.id ? updatedRecord : record));
     setCurrentAppraisal(updatedRecord);
     setEditingEvidenceRecord(null);
     showToast('Bukti kerja berhasil diperbarui');
@@ -10163,291 +9797,77 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             </div>
           )}
 
-          {/* HALAMAN BARU: BUKTI KERJA ADAPTIF PER DIVISI */}
           {activeMainTab === 'work_evidence' && (
             <div className="space-y-5">
-              {!workEvidenceProfile ? (
-                <div className="mx-auto max-w-5xl overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_18px_50px_-24px_rgba(15,23,42,0.28)]">
-                  <div className="grid lg:grid-cols-[0.72fr_1.28fr]">
-                    <div className="relative overflow-hidden bg-slate-950 p-6 text-white sm:p-8">
-                      <div className="absolute -right-16 -top-16 h-44 w-44 rounded-full bg-violet-500/20 blur-3xl" />
-                      <div className="absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-indigo-500/20 blur-3xl" />
-                      <div className="relative">
-                        <div className="mb-5 grid h-11 w-11 place-items-center rounded-2xl border border-white/10 bg-white/10 text-violet-200">
-                          <Camera className="h-5 w-5" />
-                        </div>
-                        <p className="text-[10px] font-black uppercase tracking-[0.22em] text-violet-300">Mulai sekarang</p>
-                        <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Bangun dashboard bukti kerja</h2>
-                        <p className="mt-3 max-w-sm text-sm leading-relaxed text-slate-300">
-                          Ceritakan pekerjaan Anda sekali saja. Gemini akan menyiapkan kolom, metrik, dan analisis yang relevan.
-                        </p>
-                        <div className="mt-7 space-y-3">
-                          {[
-                            ['1', 'Pilih divisi'],
-                            ['2', 'Jelaskan output'],
-                            ['3', 'Mulai mencatat bukti'],
-                          ].map(([step, label]) => (
-                            <div key={step} className="flex items-center gap-3 text-xs font-bold text-slate-200">
-                              <span className="grid h-7 w-7 place-items-center rounded-full border border-violet-300/30 bg-violet-400/10 text-violet-200">
-                                {step}
-                              </span>
-                              {label}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="p-5 sm:p-8">
-                      <div className="space-y-4">
-                        <div>
-                          <label className="mb-2 block text-xs font-black text-slate-700">Divisi kerja</label>
-                          <select
-                            value={evidenceSetupDivision}
-                            onChange={(event) => setEvidenceSetupDivision(event.target.value)}
-                            className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
-                          >
-                            <option value="">Pilih divisi</option>
-                            <option value="Sosial Media & Konten Kreatif">Sosial Media & Konten Kreatif</option>
-                            <option value="Sales & Business Development">Sales & Business Development</option>
-                            <option value="Lapangan & Operasional">Lapangan & Operasional</option>
-                            <option value="Teknologi & Software">Teknologi & Software</option>
-                            <option value="Administrasi & Operasional Kantor">Administrasi & Operasional Kantor</option>
-                            <option value="Divisi Kustom">Divisi Kustom</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-2 block text-xs font-black text-slate-700">Nama divisi atau jabatan</label>
-                          <input
-                            value={evidenceSetupRole}
-                            onChange={(event) => setEvidenceSetupRole(event.target.value)}
-                            placeholder="Contoh: Tim Social Media atau Sales Executive"
-                            className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-2 block text-xs font-black text-slate-700">Output pekerjaan yang perlu dibuktikan</label>
-                          <textarea
-                            rows={4}
-                            value={evidenceSetupOutput}
-                            onChange={(event) => setEvidenceSetupOutput(event.target.value)}
-                            placeholder="Contoh: mencatat konten publikasi, views, engagement, retention, dan tautan aktif"
-                            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-500/10"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void generateWorkEvidenceLayout()}
-                          disabled={isGeneratingEvidenceLayout}
-                          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-black text-white shadow-lg shadow-slate-900/10 transition hover:bg-violet-700 active:scale-[0.99] disabled:opacity-50"
-                        >
-                          {isGeneratingEvidenceLayout ? <BrainCircuit className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
-                          <span>{isGeneratingEvidenceLayout ? 'Gemini sedang menyusun...' : 'Buat Dashboard Bukti Kerja'}</span>
-                        </button>
-                        <p className="text-center text-[10px] leading-relaxed text-slate-400">
-                          Konfigurasi tersimpan otomatis dan tidak ditanyakan kembali.
-                        </p>
-                      </div>
-                    </div>
+              {(!workEvidenceProfile || isEditingEvidenceLayout) && (
+                <form onSubmit={saveEvidenceLayout} className="mx-auto max-w-3xl space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+                  <h2 className="text-lg font-bold text-slate-900">Atur dashboard Bukti Kerja</h2>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="space-y-1 text-sm font-semibold">Divisi
+                      <input className="w-full rounded-xl border border-slate-200 px-3 py-2" value={evidenceSetupDivision} onChange={(event) => setEvidenceSetupDivision(event.target.value)} list="evidence-divisions" required maxLength={100} placeholder="Pilih atau ketik divisi" />
+                      <datalist id="evidence-divisions">
+                        {['Sosial Media & Konten Kreatif', 'Sales & Business Development', 'Lapangan & Operasional', 'Teknologi & Software', 'Administrasi & Operasional Kantor', 'Pelayanan Pelanggan'].map((division) => <option key={division} value={division} />)}
+                      </datalist>
+                    </label>
+                    <label className="space-y-1 text-sm font-semibold">Jabatan
+                      <input className="w-full rounded-xl border border-slate-200 px-3 py-2" value={evidenceSetupRole} onChange={(event) => setEvidenceSetupRole(event.target.value)} list="evidence-roles" required maxLength={100} placeholder="Pilih atau ketik jabatan" />
+                      <datalist id="evidence-roles">
+                        {APPRAISAL_ROLES.filter((role) => role.id !== 'custom').map((role) => <option key={role.id} value={role.label} />)}
+                      </datalist>
+                    </label>
                   </div>
-                </div>
-              ) : (
-              <>
-              <div className="relative overflow-hidden rounded-3xl border border-violet-200 bg-gradient-to-r from-slate-950 via-violet-950 to-indigo-950 p-5 sm:p-7 text-white shadow-xl">
-                <div className="relative z-10 max-w-3xl">
-                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-violet-300/30 bg-violet-400/15 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-200">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Bukti output kerja adaptif
+                  <label className="block space-y-1 text-sm font-semibold">Output pekerjaan (opsional)
+                    <textarea className="w-full rounded-xl border border-slate-200 px-3 py-2" rows={2} value={evidenceSetupOutput} onChange={(event) => setEvidenceSetupOutput(event.target.value)} maxLength={400} placeholder="Contoh: invoice yang diproses atau laporan progres lapangan" />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" disabled={isSavingEvidenceLayout} className="rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{isSavingEvidenceLayout ? 'Menyimpan…' : 'Simpan dashboard'}</button>
+                    {workEvidenceProfile && <button type="button" className="rounded-xl border border-slate-200 px-4 py-2 text-sm" onClick={() => setIsEditingEvidenceLayout(false)}>Batal</button>}
                   </div>
-                  <h2 className="text-xl font-black tracking-tight sm:text-2xl">{workEvidenceProfile.dashboardTitle}</h2>
-                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-violet-100/80 sm:text-sm">
-                    {workEvidenceProfile.dashboardSubtitle} <span className="text-violet-300">• Divisi: {workEvidenceProfile.division}</span>
-                  </p>
-                </div>
-                <Camera className="pointer-events-none absolute -bottom-8 -right-6 h-36 w-36 text-white/10" />
-              </div>
-
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <div className="space-y-5 lg:col-span-7">
-                  <div className="hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
-                    <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
-                      <Briefcase className="h-4 w-4 text-violet-600" />
-                      <h3 className="text-sm font-extrabold text-slate-900">1. Informasi pencatatan</h3>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Divisi / Profesi</label>
-                        <select
-                          value={appraisalJobRole}
-                          onChange={(event) => handleRoleSelectionChange(event.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                        >
-                          {APPRAISAL_ROLES.map((role) => (
-                            <option key={role.id} value={role.id}>{role.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Nama Divisi</label>
-                        <input
-                          value={appraisalDivision}
-                          onChange={(event) => setAppraisalDivision(event.target.value)}
-                          placeholder="Contoh: Sosial Media, Sales, Lapangan"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                        />
-                      </div>
-                      {appraisalJobRole === 'custom' && (
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-xs font-bold text-slate-700">Nama Jabatan Kustom</label>
-                          <input
-                            value={appraisalCustomRole}
-                            onChange={(event) => setAppraisalCustomRole(event.target.value)}
-                            placeholder="Contoh: UI/UX Designer, Staff Gudang"
-                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                          />
-                        </div>
-                      )}
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Judul Output Pekerjaan</label>
-                        <input
-                          value={appraisalTitle}
-                          onChange={(event) => setAppraisalTitle(event.target.value)}
-                          placeholder="Contoh: Video kampanye, closing deal, laporan progres"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Tanggal Bukti</label>
-                        <input
-                          type="date"
-                          value={appraisalPeriodDate}
-                          onChange={(event) => setAppraisalPeriodDate(event.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Proyek Terkait</label>
-                        <select
-                          value={evidenceProjectId}
-                          onChange={(event) => setEvidenceProjectId(event.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
-                        >
-                          <option value="">Tanpa proyek</option>
-                          {projects.filter((project) => !project.ownerId || project.ownerId === currentUser.id).map((project) => (
-                            <option key={project.id} value={project.id}>{project.name}</option>
-                          ))}
-                        </select>
+                </form>
+              )}
+              {workEvidenceProfile && (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-slate-950 p-5 text-white sm:p-6">
+                    <div>
+                      <h2 className="text-xl font-bold">{workEvidenceProfile.dashboardTitle}</h2>
+                      <p className="mt-1 text-sm text-slate-300">{workEvidenceProfile.division} · {workEvidenceProfile.roleDescription}</p>
+                      {workEvidenceProfile.outputDescription && <p className="mt-1 text-sm text-slate-300">{workEvidenceProfile.outputDescription}</p>}
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {workEvidenceProfile.fields.map((field) => <span key={field.key} className="rounded-lg bg-white/10 px-2 py-1 text-xs text-violet-100">{field.label}</span>)}
                       </div>
                     </div>
+                    {!isEditingEvidenceLayout && <button type="button" onClick={openEvidenceLayout} className="rounded-xl border border-white/25 px-3 py-2 text-xs font-semibold text-white">Ubah divisi atau jabatan</button>}
                   </div>
-
-                  <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
-                    <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
-                      <Sparkles className="h-4 w-4 text-violet-600" />
-                      <h3 className="text-sm font-extrabold text-slate-900">
-                        2. Bukti yang mendukung
-                      </h3>
-                    </div>
-
-                    <div className="space-y-3">
-                      {workEvidenceProfile.fields.length > 0 && (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          {workEvidenceProfile.fields.map((field) => (
-                            <div key={field.key}>
-                              <label className="mb-1 block text-xs font-bold text-slate-700">
-                                {field.label}{field.required && <span className="text-rose-500"> *</span>}
-                              </label>
-                              <input
-                                type={field.type === 'number' ? 'number' : 'text'}
-                                value={evidenceDynamicValues[field.key] || ''}
-                                onChange={(event) =>
-                                  setEvidenceDynamicValues((values) => ({
-                                    ...values,
-                                    [field.key]: event.target.value,
-                                  }))
-                                }
-                                required={field.required}
-                                placeholder={field.type === 'link' ? 'Masukkan tautan aktif' : `Masukkan ${field.label.toLowerCase()}`}
-                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <label
-                        htmlFor="work-evidence-upload"
-                        className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/30 p-5 text-center transition-colors hover:border-violet-400 hover:bg-violet-50"
-                      >
-                        {appraisalScreenshotUrl ? (
-                          <img src={appraisalScreenshotUrl} alt="Preview bukti kerja" className="mb-3 max-h-44 rounded-xl object-contain" />
-                        ) : (
-                          <Upload className="mb-2 h-7 w-7 text-violet-500" />
-                        )}
-                        <span className="text-xs font-extrabold text-slate-800">
-                          {appraisalScreenshotName || 'Unggah foto atau screenshot bukti'}
-                        </span>
-                        <span className="mt-1 text-[10px] text-slate-500">JPG, PNG, atau WEBP</span>
-                        {isAnalyzingEvidenceScreenshot && (
-                          <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1 text-[10px] font-black text-violet-700">
-                            <BrainCircuit className="h-3.5 w-3.5 animate-spin" />
-                            Membaca dan mengisi data otomatis...
-                          </span>
-                        )}
-                        <input
-                          id="work-evidence-upload"
-                          ref={appraisalFileInputRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={handleAppraisalScreenshotUpload}
-                        />
-                      </label>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Tautan Aktif / Live Output</label>
-                        <input
-                          value={appraisalLinkUrl}
-                          onChange={(event) => setAppraisalLinkUrl(event.target.value)}
-                          placeholder={
-                            appraisalJobRole === 'sales_marketing'
-                              ? 'CRM, spreadsheet prospek, invoice, atau deal'
-                              : appraisalJobRole === 'video_editor' || appraisalJobRole === 'content_creator'
-                                ? 'Link TikTok, Instagram, YouTube, atau portfolio'
-                                : 'Link deliverable, dashboard, dokumen, atau repository'
-                          }
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">Catatan Hasil / Angka Penting</label>
-                        <textarea
-                          rows={4}
-                          value={appraisalNotes}
-                          onChange={(event) => setAppraisalNotes(event.target.value)}
-                          placeholder={
-                            appraisalJobRole === 'sales_marketing'
-                              ? 'Nama prospek, nominal deal, status closing, jadwal follow-up...'
-                              : 'Hasil pencapaian, data performa, kendala, dan catatan verifikasi...'
-                          }
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs leading-relaxed text-slate-800"
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleRunWorkAppraisal}
-                        disabled={isEvaluatingAppraisal}
-                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-xs font-black text-white shadow-lg shadow-violet-500/20 disabled:opacity-50"
-                      >
-                        {isEvaluatingAppraisal ? <BrainCircuit className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                        <span>{isEvaluatingAppraisal ? 'Menganalisis bukti...' : 'Simpan & Analisis Bukti Kerja'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-5 lg:col-span-5">
+                  <WorkEvidenceCapture
+                    key={JSON.stringify([currentUser.id, workEvidenceProfile.division, workEvidenceProfile.roleDescription, workEvidenceProfile.outputDescription])}
+                    user={currentUser}
+                    profile={workEvidenceProfile}
+                    projects={projects}
+                    records={savedAppraisals}
+                    today={todayStr}
+                    onSaved={(record) => {
+                      setSavedAppraisals((previous) => [record, ...previous.filter((item) => item.id !== record.id)]);
+                      setCurrentAppraisal(record);
+                    }}
+                    onSelect={setCurrentAppraisal}
+                    onEdit={openEditEvidence}
+                    onDelete={(id) => { if (window.confirm('Hapus bukti ini dari spreadsheet?')) handleDeleteAppraisal(id); }}
+                  />
+                  {savedAppraisals.some((record) => !record.evidenceSheet) && (
+                    <details className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <summary className="cursor-pointer text-sm font-bold">Riwayat bukti sebelumnya</summary>
+                      <ul className="mt-2 divide-y divide-slate-100">
+                        {savedAppraisals.filter((record) => !record.evidenceSheet).map((record) => (
+                          <li key={record.id} className="flex flex-wrap items-center gap-3 py-2 text-xs">
+                            <button type="button" className="font-semibold text-violet-700 hover:underline" onClick={() => setCurrentAppraisal(record)}>{record.reportTitle}</button>
+                            <span className="text-slate-500">{record.periodDate}</span>
+                            {record.ownerId === currentUser.id && <button type="button" className="text-violet-700 hover:underline" onClick={() => openEditEvidence(record)}>Edit</button>}
+                            {record.ownerId === currentUser.id && <button type="button" className="text-rose-700 hover:underline" onClick={() => { if (window.confirm('Hapus bukti ini?')) handleDeleteAppraisal(record.id); }}>Hapus</button>}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {currentAppraisal ? (
                     <div className="rounded-3xl border border-violet-200 bg-white p-5 shadow-sm">
                       <div className="mb-4 flex items-center justify-between border-b border-violet-100 pb-3">
@@ -10533,179 +9953,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       <p className="mt-3 text-xs font-bold text-slate-600">Belum ada bukti kerja yang dianalisis.</p>
                     </div>
                   )}
-
-                </div>
-              </div>
-              <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
-                <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h3 className="text-sm font-black text-slate-900">Spreadsheet Bukti Kerja</h3>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Klik satu baris untuk memunculkan preview pekerjaan.
-                    </p>
-                  </div>
-                  <div className="flex w-full items-center gap-2 sm:w-auto">
-                    {currentAppraisal && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadEvidencePdf(currentAppraisal)}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:border-slate-300 hover:bg-slate-50"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        PDF
-                      </button>
-                    )}
-                  <div className="relative w-full sm:w-72">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      value={evidenceSearchQuery}
-                      onChange={(event) => setEvidenceSearchQuery(event.target.value)}
-                      placeholder="Cari bukti, tanggal, atau nilai..."
-                      className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-violet-500/20"
-                    />
-                  </div>
-                </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] border-collapse text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-slate-100 text-[10px] font-black uppercase tracking-wider text-slate-600">
-                      <tr>
-                        <th className="w-12 border-b border-r border-slate-200 px-3 py-3 text-center">No</th>
-                        <th className="border-b border-r border-slate-200 px-3 py-3">Output Pekerjaan</th>
-                        <th className="border-b border-r border-slate-200 px-3 py-3">Tanggal</th>
-                        {workEvidenceProfile.fields.slice(0, 4).map((field) => (
-                          <th key={field.key} className="border-b border-r border-slate-200 px-3 py-3">
-                            {field.label}
-                          </th>
-                        ))}
-                        <th className="border-b border-r border-slate-200 px-3 py-3 text-center">Skor AI</th>
-                        <th className="border-b border-slate-200 px-3 py-3">Bukti</th>
-                        <th className="w-24 border-b border-slate-200 px-3 py-3 text-center">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {savedAppraisals
-                        .filter((record) => {
-                          const haystack = [
-                            record.reportTitle,
-                            record.periodDate,
-                            record.notes || '',
-                            ...Object.values(record.metrics).map((value) => String(value)),
-                          ].join(' ').toLowerCase();
-                          return haystack.includes(evidenceSearchQuery.toLowerCase().trim());
-                        })
-                        .map((record, index) => (
-                          <tr
-                            key={record.id}
-                            onClick={() => setCurrentAppraisal(record)}
-                            className={`cursor-pointer border-b border-slate-100 transition-colors ${
-                              currentAppraisal?.id === record.id
-                                ? 'bg-violet-50'
-                                : 'bg-white hover:bg-slate-50'
-                            }`}
-                          >
-                            <td className="border-r border-slate-100 px-3 py-3 text-center font-bold text-slate-400">{index + 1}</td>
-                            <td className="max-w-[220px] border-r border-slate-100 px-3 py-3">
-                              <div className="truncate font-bold text-slate-900">{record.reportTitle}</div>
-                              <div className="mt-0.5 truncate text-[10px] text-slate-500">{record.jobRoleLabel}</div>
-                            </td>
-                            <td className="whitespace-nowrap border-r border-slate-100 px-3 py-3 text-slate-600">
-                              {formatDateShortIndo(record.periodDate)}
-                            </td>
-                            {workEvidenceProfile.fields.slice(0, 4).map((field) => (
-                              <td key={field.key} className="max-w-[150px] border-r border-slate-100 px-3 py-3 text-slate-700">
-                                <span className="line-clamp-2">{String(record.metrics[field.label] || '-')}</span>
-                              </td>
-                            ))}
-                            <td className="border-r border-slate-100 px-3 py-3 text-center">
-                              <span className={`inline-flex min-w-12 justify-center rounded-full px-2 py-1 text-[10px] font-black ${
-                                record.grade === 'belum_dinilai'
-                                  ? 'bg-slate-100 text-slate-600'
-                                  : record.score >= 85
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : record.score >= 70
-                                      ? 'bg-amber-100 text-amber-700'
-                                      : 'bg-rose-100 text-rose-700'
-                              }`}>
-                                {record.grade === 'belum_dinilai' ? 'Belum dinilai' : record.score}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3">
-                              {record.screenshotUrl ? (
-                                <div className="flex items-center gap-2">
-                                  <img
-                                    src={record.screenshotUrl}
-                                    alt=""
-                                    className="h-9 w-12 rounded-lg border border-slate-200 bg-slate-900 object-cover"
-                                  />
-                                  <span className="text-[10px] font-bold text-emerald-700">Ada</span>
-                                </div>
-                              ) : record.linkUrl ? (
-                                <a
-                                  href={record.linkUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  onClick={(event) => event.stopPropagation()}
-                                  className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:underline"
-                                >
-                                  <ExternalLink className="h-3 w-3" />
-                                  Buka
-                                </a>
-                              ) : (
-                                <span className="text-[10px] text-slate-400">Tanpa file</span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="flex items-center justify-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    openEditEvidence(record);
-                                  }}
-                                  className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-                                  title="Edit bukti"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    if (window.confirm(`Hapus bukti "${record.reportTitle}"?`)) {
-                                      handleDeleteAppraisal(record.id);
-                                    }
-                                  }}
-                                  className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
-                                  title="Hapus bukti"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                  </table>
-                  {savedAppraisals.filter((record) => {
-                    const haystack = [
-                      record.reportTitle,
-                      record.periodDate,
-                      record.notes || '',
-                      ...Object.values(record.metrics).map((value) => String(value)),
-                    ].join(' ').toLowerCase();
-                    return haystack.includes(evidenceSearchQuery.toLowerCase().trim());
-                  }).length === 0 && (
-                    <div className="border-t border-slate-200 py-10 text-center">
-                      <FileText className="mx-auto h-7 w-7 text-slate-300" />
-                      <p className="mt-2 text-xs font-bold text-slate-500">
-                        Belum ada bukti yang sesuai dengan pencarian.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-              </>
+                </>
               )}
             </div>
           )}
@@ -10804,281 +10052,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                   {/* Grid Utama: Form Input Dinamis (7 Cols) & Rapor AI PRO (5 Cols) */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    {/* KOLOM KIRI: FORM REPORT DINAMIS MENGIKUTI PEKERJAAN */}
-                    <div className="lg:col-span-7 space-y-5">
-                      {/* Card Identitas Pekerjaan & Divisi */}
-                      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-                        <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                          <Briefcase className="w-4 h-4 text-indigo-600" />
-                          <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                            1. Identitas Profesi &amp; Divisi Kerja
-                          </h3>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Profesi / Jabatan Kerja <span className="text-rose-500">*</span>
-                            </label>
-                            <select
-                              value={appraisalJobRole}
-                              onChange={(e) => handleRoleSelectionChange(e.target.value)}
-                              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                            >
-                              {APPRAISAL_ROLES.map((r) => (
-                                <option key={r.id} value={r.id}>
-                                  {r.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Divisi Kerja <span className="text-rose-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={appraisalDivision}
-                              onChange={(e) => setAppraisalDivision(e.target.value)}
-                              placeholder="Contoh: Media Sosial, Marketing, Proyek Lapangan"
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-medium"
-                            />
-                          </div>
-                        </div>
-
-                        {appraisalJobRole === 'custom' && (
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Nama Jabatan Kustom Anda <span className="text-rose-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={appraisalCustomRole}
-                              onChange={(e) => setAppraisalCustomRole(e.target.value)}
-                              placeholder="Misal: UI/UX Designer, Barista, Staff Gudang, Copywriter"
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                            />
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Judul Deliverable / Hasil Karya <span className="text-rose-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={appraisalTitle}
-                              onChange={(e) => setAppraisalTitle(e.target.value)}
-                              placeholder="Contoh: Video Kampanye Produk X, Closing Deal Klien PT ABC"
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-medium"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                              Tanggal Periode <span className="text-rose-500">*</span>
-                            </label>
-                            <input
-                              type="date"
-                              required
-                              value={appraisalPeriodDate}
-                              onChange={(e) => setAppraisalPeriodDate(e.target.value)}
-                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Card Bahan Analisis AI PRO: Tangkapan Layar & Tautan Link Karya (Tanpa Perlu Isi Angka Manual) */}
-                      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                          <div className="flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-indigo-600" />
-                            <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                              2. Bahan Analisis: Tangkapan Layar &amp; Tautan Link Karya
-                            </h3>
-                          </div>
-                          <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            <span>Otomatis Dipindai oleh AI PRO</span>
-                          </span>
-                        </div>
-
-                        {/* Banner Edukasi: Tidak Perlu Isi Angka Sendiri */}
-                        <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-50 via-purple-50 to-emerald-50/60 border border-indigo-200/80 space-y-1.5 text-xs">
-                          <div className="flex items-center gap-1.5 font-bold text-indigo-950">
-                            <Zap className="w-4 h-4 text-amber-500 fill-current" />
-                            <span>Tolak Ukur Tidak Perlu Diisi Sendiri (100% Otomatis oleh AI)</span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 leading-relaxed">
-                            Cukup lampirkan <strong>tangkapan layar (screenshot analitik)</strong> dan <strong>tautan link video / hasil karya</strong>. Sistem AI PRO akan secara otomatis membaca dan mengekstrak metrik tayangan (views), suka (likes), rata-rata retensi penonton, hook rate, nominal closing, hingga progres fisik lapangan langsung dari bukti yang Anda berikan.
-                          </p>
-                        </div>
-
-                        {/* INPUT 1: TAUTAN LINK VIDEO / KARYA */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <label className="block text-xs font-bold text-slate-700">
-                              Tautan Link Video / Hasil Karya <span className="text-rose-500">*</span>
-                            </label>
-                            <span className="text-[10px] text-slate-400 font-medium">TikTok, IG Reels, YouTube, Cloud Drive</span>
-                          </div>
-                          <div className="relative">
-                            <input
-                              type="url"
-                              value={appraisalLinkUrl}
-                              onChange={(e) => setAppraisalLinkUrl(e.target.value)}
-                              placeholder="Tempelkan link video TikTok, IG Reels, YouTube Shorts, atau link hasil karya Anda..."
-                              className="w-full pl-9 pr-3.5 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                            />
-                            <ExternalLink className="w-4 h-4 text-indigo-600 absolute left-3 top-3.5" />
-                          </div>
-                          {/* Quick Platform Presets */}
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="text-[10px] text-slate-400 font-medium">Contoh Tautan:</span>
-                            {[
-                              { label: 'TikTok Video', url: 'https://www.tiktok.com/@kreator/video/7342918491' },
-                              { label: 'Instagram Reels', url: 'https://www.instagram.com/reel/C89xYzQpL/' },
-                              { label: 'YouTube Shorts', url: 'https://youtube.com/shorts/dQw4w9WgXcQ' },
-                            ].map((preset, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => setAppraisalLinkUrl(preset.url)}
-                                className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 border border-slate-200 transition-colors"
-                              >
-                                {preset.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* INPUT 2: TANGKAPAN LAYAR (SCREENSHOT ANALITIK / BUKTI KERJA) */}
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <label className="block text-xs font-bold text-slate-700">
-                              Tangkapan Layar (Screenshot Analitik / Dashboard / Bukti Kinerja) <span className="text-rose-500">*</span>
-                            </label>
-                            <span className="text-[10px] text-indigo-600 font-bold">Sumber Pembacaan AI</span>
-                          </div>
-
-                          <input
-                            type="file"
-                            ref={appraisalFileInputRef}
-                            accept="image/*"
-                            onChange={handleAppraisalScreenshotUpload}
-                            className="hidden"
-                          />
-
-                          {appraisalScreenshotUrl ? (
-                            <div className="p-4 bg-gradient-to-r from-indigo-50/50 via-white to-purple-50/40 border border-indigo-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
-                              <div className="flex items-center gap-3.5 min-w-0 w-full sm:w-auto">
-                                <div className="w-20 h-20 rounded-xl overflow-hidden border-2 border-indigo-500 bg-slate-900 shrink-0 shadow-sm flex items-center justify-center relative group">
-                                  <img
-                                    src={appraisalScreenshotUrl}
-                                    alt="Screenshot Analitik"
-                                    className="w-full h-full object-cover"
-                                  />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-extrabold text-slate-900 truncate">
-                                    {appraisalScreenshotName || 'Tangkapan Layar Analitik Terlampir'}
-                                  </div>
-                                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-bold mt-1 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                    {isAnalyzingEvidenceScreenshot ? 'Gemini sedang membaca gambar...' : 'Gambar siap dianalisis oleh AI PRO'}
-                                  </span>
-                                  <p className="text-[10px] text-slate-500 mt-0.5">
-                                    AI akan otomatis membaca angka tayangan, retensi, likes, dan metrik lainnya.
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
-                                <button
-                                  type="button"
-                                  onClick={() => appraisalFileInputRef.current?.click()}
-                                  className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors"
-                                >
-                                  Ganti Gambar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAppraisalScreenshotUrl(null);
-                                    setAppraisalScreenshotName('');
-                                  }}
-                                  className="p-2 text-slate-400 hover:text-rose-600 rounded-xl transition-colors hover:bg-rose-50"
-                                  title="Hapus tangkapan layar"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div
-                              onClick={() => appraisalFileInputRef.current?.click()}
-                              className="border-2 border-dashed border-indigo-200 hover:border-indigo-500 p-8 rounded-3xl text-center cursor-pointer transition-all bg-indigo-50/20 hover:bg-indigo-50/50 flex flex-col items-center justify-center gap-3 group"
-                            >
-                              <div className="w-14 h-14 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-                                <Upload className="w-6 h-6" />
-                              </div>
-                              <div className="space-y-1">
-                                <p className="text-xs sm:text-sm font-extrabold text-slate-800">
-                                  Klik untuk Unggah Tangkapan Layar (Screenshot Analitik)
-                                </p>
-                                <p className="text-[11px] text-slate-500 max-w-md mx-auto leading-relaxed">
-                                  Screenshot YouTube Studio, TikTok Analytics, Meta Insights, Bukti Closing Deal / Transfer, atau Foto Progres Lapangan.
-                                </p>
-                              </div>
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-white px-3 py-1 rounded-full border border-indigo-200 shadow-2xs">
-                                <Sparkles className="w-3 h-3 text-indigo-500" />
-                                AI PRO Vision akan otomatis mengekstrak metrik dari gambar ini
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* INPUT 3: CATATAN TAMBAHAN (OPSIONAL) */}
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            Catatan Tambahan Pekerja (Opsional)
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={appraisalNotes}
-                            onChange={(e) => setAppraisalNotes(e.target.value)}
-                            placeholder="Tuliskan catatan singkat jika ada hal khusus yang ingin Anda sampaikan kepada AI atau atasan..."
-                            className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 leading-relaxed font-normal focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                          />
-                        </div>
-
-                        {/* TOMBOL AKSI UTAMA */}
-                        <div className="pt-2">
-                          <button
-                            type="button"
-                            onClick={handleRunWorkAppraisal}
-                            disabled={isEvaluatingAppraisal}
-                            className="w-full py-4 px-5 rounded-2xl text-xs sm:text-sm font-extrabold bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2.5 transition-transform active:scale-[0.98] disabled:opacity-50"
-                          >
-                            {isEvaluatingAppraisal ? (
-                              <>
-                                <BrainCircuit className="w-5 h-5 animate-spin text-amber-300" />
-                                <span>AI PRO Sedang Memindai Tangkapan Layar &amp; Menilai Kinerja...</span>
-                              </>
-                            ) : (
-                              <>
-                                <Zap className="w-5 h-5 fill-current text-amber-300" />
-                                <span>⚡ Pindai Bukti &amp; Terbitkan Penilaian Hasil Kerja AI PRO</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
+                    <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 self-start">
+                      <h3 className="text-sm font-bold text-slate-900">Catat bukti kerja dari foto atau screenshot</h3>
+                      <button type="button" onClick={() => setActiveMainTab('work_evidence')} className="mt-3 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">
+                        Buka Bukti Kerja
+                      </button>
                     </div>
 
                     {/* KOLOM KANAN: RAPOR HASIL PENILAIAN AI PRO & RIWAYAT */}
@@ -17284,16 +16262,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
                 />
               </div>
-              {workEvidenceProfile?.fields.map((field) => (
-                <div key={field.key}>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">{field.label}</label>
+              {getEvidenceMetricLabels(editingEvidenceRecord).map((label) => (
+                <div key={label}>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">{label}</label>
                   <input
-                    type={field.type === 'number' ? 'number' : 'text'}
-                    value={editEvidenceMetrics[field.key] || ''}
+                    value={editEvidenceMetrics[label] || ''}
                     onChange={(event) =>
                       setEditEvidenceMetrics((values) => ({
                         ...values,
-                        [field.key]: event.target.value,
+                        [label]: event.target.value,
                       }))
                     }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-800"
