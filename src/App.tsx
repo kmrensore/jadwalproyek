@@ -85,6 +85,7 @@ import {
 } from 'lucide-react';
 import AuthPage from './AuthPage';
 import { requestGemini } from './gemini';
+import { getAndroidApkUrl, isAndroidApp } from './appPlatform';
 import { getAttendanceDayOffName, getHolidayInfo } from './holidays';
 import { WorkEvidenceCapture } from './WorkEvidenceCapture';
 import { getEvidenceLayout, getEvidenceMetric, getEvidenceMetricLabels } from './workEvidence';
@@ -2289,7 +2290,7 @@ export default function App() {
 
     // Cek apakah sudah berjalan sebagai aplikasi standalone
     const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
+      isAndroidApp || window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as any).standalone === true ||
       window.location.search.includes('mode=standalone_app');
     setIsStandaloneAppRunning(Boolean(isStandalone));
@@ -2403,15 +2404,25 @@ export default function App() {
   }, [currentUser, isStandaloneAppRunning, shortcutPopupStage]);
 
   useEffect(() => {
-    if (!isFrequencyShortcutModalOpen) return;
+    if (!isFrequencyShortcutModalOpen || detectedShortcutOS === 'android') return;
     const autoClose = window.setTimeout(() => {
       setIsFrequencyShortcutModalOpen(false);
     }, 10000);
     return () => window.clearTimeout(autoClose);
-  }, [isFrequencyShortcutModalOpen]);
+  }, [isFrequencyShortcutModalOpen, detectedShortcutOS]);
 
   // Fungsi Pembuat Pintasan App Native (Windows Desktop App Mode, macOS Dock App Mode, Android & iOS Home Screen)
   const handleCreateNativeAppShortcut = async (targetOS: 'windows' | 'mac' | 'android' | 'ios') => {
+    if (targetOS === 'android') {
+      if (isAndroidApp) return;
+      try {
+        window.location.assign(await getAndroidApkUrl());
+        setIsFrequencyShortcutModalOpen(false);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Gagal mengunduh APK Android.');
+      }
+      return;
+    }
     const appUrl = `${window.location.origin}${window.location.pathname}?mode=standalone_app`;
 
     // 1. Jika browser mendukung prompt instalasi PWA langsung (1-Klik Native Install di Windows/Android/macOS)
@@ -2491,11 +2502,22 @@ export default function App() {
       } catch {}
     }
 
-    showToast(
-      targetOS === 'ios'
-        ? 'Di iPhone/iPad: Ketuk ikon Share (Kotak Panah Atas) lalu pilih "Tambah ke Layar Utama (Add to Home Screen)" — Ikon Unik sudah otomatis terpasang!'
-        : 'Di Android: Ketuk menu titik tiga (⋮) di pojok kanan atas lalu pilih "Instal Aplikasi / Tambahkan ke Layar Utama"!'
-    );
+    showToast('Di iPhone atau iPad, buka Bagikan lalu pilih Tambah ke Layar Utama.');
+  };
+
+  const installAndroidWebShortcut = async () => {
+    if (deferredPwaPrompt) {
+      try {
+        await deferredPwaPrompt.prompt();
+        const choice = await deferredPwaPrompt.userChoice;
+        if (choice?.outcome === 'accepted') setIsFrequencyShortcutModalOpen(false);
+        setDeferredPwaPrompt(null);
+        return;
+      } catch {
+        setDeferredPwaPrompt(null);
+      }
+    }
+    showToast('Di Chrome Android, buka menu ⋮ lalu pilih Tambahkan ke layar utama.');
   };
 
   // Unduh Ikon Unik Resolusi Tinggi (512x512 PNG) jika user ingin memakainya secara manual di kustomisasi shortcut
@@ -6811,6 +6833,19 @@ export default function App() {
                     : 'TRIAL'}
               </span>
             </button>
+            {!isAndroidApp && detectedShortcutOS === 'android' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileSidebarOpen(false);
+                  setIsFrequencyShortcutModalOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-900"
+              >
+                <Smartphone className="h-4 w-4" />
+                Pasang di Android
+              </button>
+            )}
           </div>
 
           <div className="p-4 border-b border-slate-100 flex items-center justify-between">
@@ -16340,7 +16375,7 @@ export default function App() {
                   {detectedShortcutOS === 'ios'
                     ? 'Gunakan menu Share lalu Tambah ke Layar Utama.'
                     : detectedShortcutOS === 'android'
-                      ? 'Gunakan menu browser lalu Tambahkan ke Layar Utama.'
+                      ? 'Unduh APK, lalu buka file unduhan untuk memasang BuktiKerja.'
                       : 'Buka aplikasi penuh dari Desktop atau Dock.'}
                 </p>
               </div>
@@ -16358,15 +16393,26 @@ export default function App() {
               onClick={() => void handleCreateNativeAppShortcut(detectedShortcutOS)}
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700"
             >
-              {deferredPwaPrompt ? <Download className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
+              {detectedShortcutOS === 'android' || deferredPwaPrompt ? <Download className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
               <span>
-                {deferredPwaPrompt
+                {detectedShortcutOS === 'android'
+                  ? 'Unduh APK Android'
+                  : deferredPwaPrompt
                   ? 'Pasang Aplikasi'
                   : detectedShortcutOS === 'ios'
                     ? 'Lihat Cara Pasang'
                     : 'Buat Pintasan'}
               </span>
             </button>
+            {detectedShortcutOS === 'android' && (
+              <button
+                type="button"
+                onClick={() => void installAndroidWebShortcut()}
+                className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700"
+              >
+                Tambahkan pintasan web ke layar utama
+              </button>
+            )}
           </div>
         </div>
       )}

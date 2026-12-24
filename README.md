@@ -65,3 +65,9 @@ Atur `GEMINI_API_KEY` pada environment server Vercel. Untuk mencoba Gemini secar
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
 4. Klik **Deploy**. Proyek akan otomatis ter-build dengan perintah `npm run build` dan langsung online!
+
+## APK Android
+
+Gunakan JDK 21 dan Android SDK Platform 36, lalu jalankan `npm run build:android`. APK debug yang bisa dipasang berada di `dist/android/BuktiKerja.apk`. Saat situs dijalankan dari hasil build tersebut, menu **Pasang di Android** menyediakan tombol **Unduh APK Android** dan opsi pintasan web.
+
+Isi `VITE_ANDROID_API_ORIGIN` dengan alamat HTTPS backend BuktiKerja sebelum build APK agar Gemini dan QRIS bisa diakses dari aplikasi. Untuk situs yang mengunduh APK dari host lain, isi `VITE_ANDROID_APK_URL` dengan URL HTTPS file APK.

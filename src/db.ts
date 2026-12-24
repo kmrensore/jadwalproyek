@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { DEFAULT_WORK_POLICY, type WorkAppraisalRecord } from './types';
 import { getAttendanceDayOffName } from './holidays';
 import { packEvidenceMetrics, unpackEvidenceMetrics } from './workEvidence';
+import { postAppApi } from './appPlatform';
 
 // ============================================================================
 // DEFINISI TIPE & INTERFACE MANDIRI (MENCEGAH ERROR JIKA types.ts BELUM TER-UPDATE)
@@ -2175,13 +2176,7 @@ export const db = {
     if (!accessToken) return { success: false, error: 'Sesi pengguna tidak ditemukan' };
 
     try {
-      const response = await fetch('/api/midtrans/create-qris', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+      const response = await postAppApi('/api/midtrans/create-qris', accessToken);
       const payload = await response.json();
       if (!response.ok) return { success: false, error: payload.error || 'Gagal membuat QRIS Midtrans' };
       return {

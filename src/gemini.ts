@@ -1,16 +1,12 @@
 import { supabase } from './db';
+import { postAppApi } from './appPlatform';
 
 export async function requestGemini(body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
   const { data, error } = await supabase?.auth.getSession() ?? {};
   const token = data?.session?.access_token;
   if (error || !token) throw new Error('Masuk ke akun Supabase untuk menggunakan Gemini.');
 
-  return fetch('/api/gemini', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(body),
-    signal,
-  });
+  return postAppApi('/api/gemini', token, body, signal);
 }
 
 export async function geminiImage(file: File, previewUrl: string) {
