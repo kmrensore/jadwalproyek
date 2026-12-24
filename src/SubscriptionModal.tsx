@@ -48,7 +48,7 @@ export function isSubscriptionLocked(sub: SubscriptionInfo | null): boolean {
   if (!sub) return true;
   const expiresAt = sub.expiresAt || sub.currentPeriodEnd;
   if (!expiresAt) return true;
-  return sub.status === 'expired' || new Date(expiresAt).getTime() <= Date.now();
+  return sub.status === 'expired' || sub.status === 'pending' || new Date(expiresAt).getTime() <= Date.now();
 }
 
 interface SubscriptionPlanSelectorProps {

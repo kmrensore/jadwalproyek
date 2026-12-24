@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-Buka URL yang muncul di terminal (biasanya `http://localhost:5173`). Aplikasi langsung berjalan menggunakan `localStorage` beserta 3 proyek contoh dan 12 catatan di bulan Oktober 2026.
+Buka URL yang muncul di terminal (biasanya `http://localhost:5173`). Tanpa konfigurasi Supabase, aplikasi berjalan dalam mode lokal.
 
 ---
 
@@ -33,13 +33,12 @@ jadwal-proyek-vite-starter/
 ├── vercel.json              # Routing SPA untuk Vercel
 ├── .env.example             # Template environment variable Supabase
 ├── supabase/
-│   └── schema.sql           # Skema SQL lengkap (Tabel, Index, Trigger, & RLS)
+│   └── supabase-schema-terbaru.sql  # Skema aplikasi (tabel, trigger, RLS, dan Storage)
 └── src/
     ├── main.tsx             # Entry point React DOM
     ├── index.css            # Direktif Tailwind CSS
     ├── types.ts             # Tipe data Project, ScheduleEntry, & EntryStatus
-    ├── db.ts                # Modul operasi data aktif (default: localStorage)
-    ├── db.supabase.ts       # Modul operasi data versi Supabase Client
+    ├── db.ts                # Modul data localStorage dan Supabase
     └── App.tsx              # Komponen utama Kalender, Sidebar Proyek, & Drawer Harian
 ```
 
@@ -48,9 +47,13 @@ jadwal-proyek-vite-starter/
 ## 3. Cara Menyambungkan ke Database Supabase
 
 1. Buat project baru di **Supabase Dashboard**.
-2. Buka menu **SQL Editor**, salin seluruh isi file `supabase/schema.sql`, lalu klik **Run**.
+2. Buka menu **SQL Editor**, salin seluruh isi file `supabase/supabase-schema-terbaru.sql`, lalu klik **Run**.
 3. Salin file `.env.example` menjadi `.env.local`, lalu isi `VITE_SUPABASE_URL` dan `VITE_SUPABASE_ANON_KEY` dari menu **Project Settings → API** di Supabase.
-4. Ganti pemanggilan data di `src/db.ts` dengan implementasi dari `src/db.supabase.ts`.
+4. Jalankan ulang Vite setelah mengubah konfigurasi. `src/db.ts` memakai Supabase saat kedua variabel terisi.
+
+Untuk instalasi yang sudah memakai skema lengkap, jalankan [migrasi Team Connect dan Gemini](supabase/migrations/20261223000000_team_consent_and_gemini_quota.sql) sebelum merilis frontend baru. Koneksi lama berstatus menunggu sampai penerima menyetujui di Team Connect. URL bukti kerja yang sudah diterbitkan dapat tetap berlaku sampai masa berlakunya habis.
+
+Atur `GEMINI_API_KEY` pada environment server Vercel. Untuk mencoba Gemini secara lokal, jalankan `vercel dev` agar endpoint `/api/gemini` tersedia. Gemini memerlukan sesi Supabase dan dibatasi 30 permintaan per akun per hari UTC. Ganti kunci jika sebelumnya pernah disertakan dalam build browser.
 
 ---
 

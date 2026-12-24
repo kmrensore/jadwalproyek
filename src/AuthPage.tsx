@@ -49,6 +49,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanType>('trial_14d');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('QRIS Midtrans Production');
@@ -69,18 +70,19 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
 
   const openAuth = (signUpMode: boolean = false) => {
     setIsSignUp(signUpMode);
+    setConfirmationMessage(null);
     setErrorMessage(null);
     setIsAuthModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setConfirmationMessage(null);
     setErrorMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
 
-    if (!cleanEmail || !cleanPassword) {
+    if (!cleanEmail || !password) {
       setErrorMessage('Silakan lengkapi alamat email dan kata sandi Anda.');
       return;
     }
@@ -108,7 +110,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
             setIsLoading(false);
             return;
           }
-          const inviteValidation = await (db as any).validateInviteCode?.(inviteCode.trim());
+          const inviteValidation = await db.validateInviteCode(inviteCode.trim());
           if (!inviteValidation?.success) {
             setErrorMessage(inviteValidation?.message || 'Kode undangan tidak valid.');
             setIsLoading(false);
@@ -116,65 +118,33 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
           }
         }
 
-        if (db.signUp) {
-          const res = await db.signUp({
-            fullName: cleanName,
-            phone: cleanPhone || '-',
-            email: cleanEmail,
-            password: cleanPassword,
-            inviteCode: selectedPlan === 'invite_code' ? inviteCode.trim() : undefined,
-          });
-
-          if (res.error) {
-            setErrorMessage(res.error);
-            setIsLoading(false);
-            return;
-          }
-
-          if (res.user) {
-            if (selectedPlan !== 'invite_code' && db.initSubscriptionOnSignUp) {
-              db.initSubscriptionOnSignUp(res.user, selectedPlan, selectedPaymentMethod);
-            }
-            onAuthSuccess(res.user);
-            return;
-          }
-        }
-
-        const localUser: UserProfile = {
-          id: `owner-${Date.now().toString(36)}`,
+        const res = await db.signUp({
           fullName: cleanName,
           phone: cleanPhone || '-',
           email: cleanEmail,
-          createdAt: new Date().toISOString(),
-        };
-        if (db.initSubscriptionOnSignUp) {
-          db.initSubscriptionOnSignUp(localUser, selectedPlan, selectedPaymentMethod);
+          password,
+          plan: selectedPlan,
+          inviteCode: selectedPlan === 'invite_code' ? inviteCode.trim() : undefined,
+        });
+        if (res.emailConfirmationRequired) {
+          setIsSignUp(false);
+          setPassword('');
+          setConfirmationMessage('Periksa email Anda dan konfirmasi pendaftaran sebelum masuk.');
+        } else if (res.user) {
+          if (!isSupabaseConfigured) {
+            db.initSubscriptionOnSignUp(res.user, selectedPlan, selectedPaymentMethod);
+          }
+          onAuthSuccess(res.user);
+        } else {
+          setErrorMessage(res.error || 'Gagal membuat akun.');
         }
-        onAuthSuccess(localUser);
       } else {
-        if (db.signIn) {
-          const res = await db.signIn(cleanEmail, cleanPassword);
-
-          if (res.error) {
-            setErrorMessage(res.error);
-            setIsLoading(false);
-            return;
-          }
-
-          if (res.user) {
-            onAuthSuccess(res.user);
-            return;
-          }
+        const res = await db.signIn(cleanEmail, password);
+        if (res.user) {
+          onAuthSuccess(res.user);
+        } else {
+          setErrorMessage(res.error || 'Gagal masuk ke akun.');
         }
-
-        const localUser: UserProfile = {
-          id: 'owner-local-admin',
-          fullName: cleanEmail.split('@')[0] || 'User',
-          phone: '-',
-          email: cleanEmail,
-          createdAt: new Date().toISOString(),
-        };
-        onAuthSuccess(localUser);
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Terjadi kendala saat melakukan otentikasi.');
@@ -2187,6 +2157,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                 onClick={() => {
                   setIsSignUp(false);
                   setErrorMessage(null);
+                  setConfirmationMessage(null);
                 }}
                 className={`flex-1 py-2 rounded-full transition-all ${
                   !isSignUp
@@ -2201,6 +2172,7 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                 onClick={() => {
                   setIsSignUp(true);
                   setErrorMessage(null);
+                  setConfirmationMessage(null);
                 }}
                 className={`flex-1 py-2 rounded-full transition-all ${
                   isSignUp
@@ -2211,6 +2183,12 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
                 Daftar Baru
               </button>
             </div>
+
+            {confirmationMessage && (
+              <p role="status" className="rounded-2xl bg-emerald-500/15 p-3 text-xs text-emerald-200">
+                {confirmationMessage}
+              </p>
+            )}
 
             {errorMessage && (
               <div className="p-3 rounded-2xl bg-[#ff375f]/15 border border-[#ff375f]/30 text-[#ff375f] text-xs flex items-center gap-2">

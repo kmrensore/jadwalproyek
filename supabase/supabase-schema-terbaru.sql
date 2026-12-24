@@ -27,12 +27,12 @@ alter table public.profiles add column if not exists email text not null default
 
 -- Trigger otomatis membuat profil saat Sign Up di Supabase Auth
 create or replace function public.handle_new_user()
-returns trigger language plpgsql security definer as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   insert into public.profiles (owner_id, full_name, phone, email, avatar_url)
   values (
     new.id::text,
-    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1)),
     coalesce(new.raw_user_meta_data->>'phone', '-'),
     coalesce(new.email, ''),
     coalesce(new.raw_user_meta_data->>'avatar_url', '')
@@ -40,7 +40,8 @@ begin
   on conflict (owner_id) do update set
     full_name = excluded.full_name,
     phone = excluded.phone,
-    email = excluded.email;
+    email = excluded.email,
+    avatar_url = excluded.avatar_url;
   return new;
 end;
 $$;
@@ -49,6 +50,13 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_new_user();
+
+drop trigger if exists on_auth_user_profile_updated on auth.users;
+create trigger on_auth_user_profile_updated
+after update of raw_user_meta_data, email on auth.users
+for each row
+when (old.raw_user_meta_data is distinct from new.raw_user_meta_data or old.email is distinct from new.email)
+execute function public.handle_new_user();
 
 -- ----------------------------------------------------------------------------
 -- 2. TABEL PROYEK (projects) + Cabang Program JSONB
@@ -604,6 +612,7 @@ declare
   start_time timestamptz := now();
   end_time timestamptz := now() + interval '7 days';
   invite_code_value text := upper(btrim(coalesce(new.raw_user_meta_data->>'invite_code', '')));
+  is_pro_plan boolean := coalesce(new.raw_user_meta_data->>'subscription_plan' = 'pro_monthly', false);
   v_invite_code public.invite_codes%rowtype;
 begin
   if invite_code_value <> '' then
@@ -678,14 +687,14 @@ begin
     new.id::text,
     coalesce(new.email, ''),
     coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1)),
-    'trial_14d',
-    'trial_active',
-    true,
+    case when is_pro_plan then 'pro_monthly' else 'trial_14d' end,
+    case when is_pro_plan then 'pending' else 'trial_active' end,
+    not is_pro_plan,
     false,
     32000,
     start_time,
-    end_time,
-    end_time,
+    case when not is_pro_plan then end_time end,
+    case when not is_pro_plan then end_time end,
     '[]'::jsonb
   )
   on conflict (user_id) do nothing;
@@ -899,7 +908,7 @@ create table if not exists public.team_connections (
   owner_name_b text not null default 'Akun B',
   owner_email_b text not null default '',
   role_b text,
-  status text not null default 'connected',
+  status text not null default 'pending',
   auto_sync boolean not null default true,
   connected_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
@@ -907,18 +916,25 @@ create table if not exists public.team_connections (
 );
 
 alter table public.team_connections enable row level security;
+alter table public.team_connections add column if not exists accepted_at timestamptz;
+alter table public.team_connections alter column status set default 'pending';
+
+-- Koneksi lama dibuat tanpa persetujuan penerima dan harus dikonfirmasi ulang.
+update public.team_connections
+set status = 'pending'
+where status = 'connected' and accepted_at is null;
 
 create or replace function public.is_team_connected(owner_a text, owner_b text)
 returns boolean
 language sql
 security definer
-set search_path = public
+set search_path = ''
 stable
 as $$
-  select exists (
+  select owner_a = auth.uid()::text and exists (
     select 1
     from public.team_connections
-    where status = 'connected'
+    where status = 'connected' and accepted_at is not null
       and (
         (owner_id_a = owner_a and owner_id_b = owner_b)
         or
@@ -929,21 +945,103 @@ $$;
 
 drop policy if exists "Team connections participant read" on public.team_connections;
 create policy "Team connections participant read"
-  on public.team_connections for select
+  on public.team_connections for select to authenticated
   using (owner_id_a = auth.uid()::text or owner_id_b = auth.uid()::text);
 drop policy if exists "Team connections owner insert" on public.team_connections;
-create policy "Team connections owner insert"
-  on public.team_connections for insert
-  with check (owner_id_a = auth.uid()::text);
 drop policy if exists "Team connections owner update" on public.team_connections;
-create policy "Team connections owner update"
-  on public.team_connections for update
-  using (owner_id_a = auth.uid()::text)
-  with check (owner_id_a = auth.uid()::text);
 drop policy if exists "Team connections owner delete" on public.team_connections;
-create policy "Team connections owner delete"
-  on public.team_connections for delete
-  using (owner_id_a = auth.uid()::text);
+drop policy if exists "Team connections participant delete" on public.team_connections;
+revoke insert, update, delete on public.team_connections from public, anon, authenticated;
+grant select on public.team_connections to authenticated;
+
+create or replace function public.request_team_connection(p_owner_id text, p_role text default null)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  sender_id text := auth.uid()::text;
+  recipient_id text := lower(btrim(p_owner_id));
+  connection_id text;
+  sender_name text;
+  recipient_name text;
+begin
+  if sender_id is null or recipient_id is null or recipient_id = sender_id then
+    raise exception 'Undangan tim tidak valid';
+  end if;
+
+  select full_name into sender_name from public.profiles where owner_id = sender_id;
+  select full_name into recipient_name from public.profiles where owner_id = recipient_id;
+  if sender_name is null or recipient_name is null then
+    raise exception 'Akun pengirim atau penerima tidak ditemukan';
+  end if;
+
+  select id into connection_id
+  from public.team_connections
+  where (owner_id_a = sender_id and owner_id_b = recipient_id)
+     or (owner_id_a = recipient_id and owner_id_b = sender_id)
+  order by accepted_at desc nulls last, created_at
+  limit 1;
+  if found then return connection_id; end if;
+
+  connection_id := 'team-' || least(sender_id, recipient_id) || '-' || greatest(sender_id, recipient_id);
+  insert into public.team_connections (id, owner_id_a, owner_name_a, owner_id_b, owner_name_b, role_b, status)
+  values (connection_id, sender_id, sender_name, recipient_id, recipient_name, left(btrim(p_role), 100), 'pending')
+  on conflict do nothing;
+  return connection_id;
+end;
+$$;
+
+create or replace function public.accept_team_connection(p_connection_id text)
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  with accepted as (
+    update public.team_connections
+    set status = 'connected', accepted_at = now(), connected_at = now()
+    where id = p_connection_id and owner_id_b = auth.uid()::text
+      and owner_id_a <> owner_id_b and status = 'pending' and accepted_at is null
+    returning id
+  )
+  select exists (select 1 from accepted);
+$$;
+
+create or replace function public.remove_team_connection(p_connection_id text)
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  with target as (
+    select id, owner_id_a, owner_id_b, accepted_at
+    from public.team_connections
+    where id = p_connection_id
+      and auth.uid()::text in (owner_id_a, owner_id_b)
+  ), removed as (
+    delete from public.team_connections as connection
+    using target
+    where connection.id = target.id
+       or (
+         target.accepted_at is not null
+         and (
+           (connection.owner_id_a = target.owner_id_a and connection.owner_id_b = target.owner_id_b)
+           or (connection.owner_id_a = target.owner_id_b and connection.owner_id_b = target.owner_id_a)
+         )
+       )
+    returning connection.id
+  )
+  select exists (select 1 from removed);
+$$;
+
+revoke all on function public.request_team_connection(text, text) from public, anon;
+grant execute on function public.request_team_connection(text, text) to authenticated;
+revoke all on function public.accept_team_connection(text) from public, anon;
+grant execute on function public.accept_team_connection(text) to authenticated;
+revoke all on function public.remove_team_connection(text) from public, anon;
+grant execute on function public.remove_team_connection(text) to authenticated;
 
 drop policy if exists "Evidence profiles own or connected read" on public.work_evidence_profiles;
 create policy "Evidence profiles own or connected read"
@@ -1050,3 +1148,36 @@ create policy "Appraisals own or connected read"
   using (owner_id = auth.uid()::text or public.is_team_connected(auth.uid()::text, owner_id));
 drop policy if exists "Appraisals owner write" on public.work_appraisals;
 create policy "Appraisals owner write" on public.work_appraisals for all using (owner_id = auth.uid()::text) with check (owner_id = auth.uid()::text);
+
+-- Kuota Gemini per akun dan hari UTC. Satu baris per akun.
+create table if not exists public.gemini_request_quota (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  usage_day date not null,
+  request_count integer not null
+);
+
+alter table public.gemini_request_quota enable row level security;
+revoke all on public.gemini_request_quota from public, anon, authenticated;
+
+create or replace function public.reserve_gemini_request()
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  with request as (
+    insert into public.gemini_request_quota as quota (user_id, usage_day, request_count)
+    select auth.uid(), (now() at time zone 'UTC')::date, 1
+    where auth.uid() is not null
+    on conflict (user_id) do update
+    set usage_day = excluded.usage_day,
+        request_count = case when quota.usage_day = excluded.usage_day then quota.request_count + 1 else 1 end
+    where quota.usage_day < excluded.usage_day
+       or (quota.usage_day = excluded.usage_day and quota.request_count < 30)
+    returning user_id
+  )
+  select exists (select 1 from request);
+$$;
+
+revoke all on function public.reserve_gemini_request() from public, anon;
+grant execute on function public.reserve_gemini_request() to authenticated;

@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { DEFAULT_WORK_POLICY } from './types';
 
 // ============================================================================
@@ -32,6 +32,10 @@ export interface AttendanceRecord {
   notes: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+function attendanceKey(record: AttendanceRecord): string {
+  return `${record.ownerId}/${record.date}`;
 }
 
 export interface VoiceMemoRecord {
@@ -127,6 +131,7 @@ export interface ProjectAddonTask {
   isCompleted: boolean;
   notes?: string;
   // Metadata carrier untuk sinkronisasi JSONB Supabase tanpa perlu migrasi kolom baru
+  _metaOriginIdeaId?: string | null;
   _metaPausePeriods?: PausePeriod[];
   _metaRevisionCycles?: RevisionCycle[];
   _metaDayStatusMap?: Record<string, 'belum_mulai' | 'berjalan' | 'tertunda' | 'revisi' | 'revisi_selesai' | 'selesai' | 'hidden'>;
@@ -186,6 +191,28 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
 
+function profileFromAuth(user: User): UserProfile {
+  const metadata = user.user_metadata;
+  return {
+    id: user.id,
+    fullName: metadata.full_name || user.email?.split('@')[0] || 'User',
+    phone: metadata.phone || '-',
+    email: user.email || '',
+    avatarUrl: metadata.avatar_url || undefined,
+    createdAt: user.created_at,
+  };
+}
+
+function clearSavedSession(): void {
+  verifiedTeam = null;
+  ++cloudSyncVersion;
+  safeStorage.removeItem(STORAGE_KEYS.SESSION);
+  safeStorage.removeItem('jadwalpro_current_user');
+}
+
+let verifiedTeam: { ownerId: string; connections: TeamConnection[] } | null = null;
+let cloudSyncVersion = 0;
+
 const STORAGE_KEYS = {
   PROJECTS: 'jadwalpro_projects_v3',
   ENTRIES: 'jadwalpro_entries_v3',
@@ -200,7 +227,6 @@ const STORAGE_KEYS = {
   WORK_EVIDENCE_PROFILE: 'jadwalpro_work_evidence_profile_v1',
   IDEAS: 'jadwalpro_ideas_v3',
   SUBSCRIPTIONS: 'jadwalpro_subscriptions_v3',
-  TEAM_CONNECTIONS: 'jadwalpro_team_connections_v3',
 };
 
 // Data seed kosong murni agar akun baru tidak tercemar data demo
@@ -233,11 +259,29 @@ const safeStorage = {
 };
 
 
-function packAdditionalTasksWithMeta(entry: Partial<ScheduleEntry>): any[] {
+function saveOwnerRecords<T extends { ownerId?: string }>(
+  key: string,
+  records: T[],
+  ownerId: string | undefined
+): void {
+  const ownedRecords = supabase && ownerId ? records.filter((record) => record.ownerId === ownerId) : records;
+  const scope = new Set([ownerId, ...ownedRecords.map((record) => record.ownerId)]);
+  let otherRecords: T[] = [];
+  try {
+    const stored: unknown = JSON.parse(safeStorage.getItem(key) || '[]');
+    if (Array.isArray(stored)) {
+      otherRecords = stored.filter((record) => record && !scope.has(record.ownerId));
+    }
+  } catch {}
+  safeStorage.setItem(key, JSON.stringify([...otherRecords, ...ownedRecords]));
+}
+
+function packAdditionalTasksWithMeta(entry: Partial<ScheduleEntry>): ProjectAddonTask[] {
   const baseList = Array.isArray(entry.additionalTasks)
-    ? entry.additionalTasks.filter((t: any) => t && t.id !== '__jadwalpro_meta__')
+    ? entry.additionalTasks.filter((t) => t && t.id !== '__jadwalpro_meta__')
     : [];
   const hasMeta =
+    entry.originIdeaId ||
     (entry.pausePeriods && entry.pausePeriods.length > 0) ||
     (entry.revisionCycles && entry.revisionCycles.length > 0) ||
     (entry.dayStatusMap && Object.keys(entry.dayStatusMap).length > 0);
@@ -250,6 +294,7 @@ function packAdditionalTasksWithMeta(entry: Partial<ScheduleEntry>): any[] {
       title: '__meta__',
       dateAdded: entry.date || '',
       isCompleted: true,
+      _metaOriginIdeaId: entry.originIdeaId || null,
       _metaPausePeriods: entry.pausePeriods || [],
       _metaRevisionCycles: entry.revisionCycles || [],
       _metaDayStatusMap: entry.dayStatusMap || {},
@@ -259,6 +304,7 @@ function packAdditionalTasksWithMeta(entry: Partial<ScheduleEntry>): any[] {
 
 function unpackAdditionalTasksAndMeta(rawTasks: any): {
   additionalTasks: ProjectAddonTask[];
+  originIdeaId: string | null;
   pausePeriods: PausePeriod[];
   revisionCycles: RevisionCycle[];
   dayStatusMap: Record<string, 'belum_mulai' | 'berjalan' | 'tertunda' | 'revisi' | 'revisi_selesai' | 'selesai' | 'hidden'>;
@@ -268,6 +314,7 @@ function unpackAdditionalTasksAndMeta(rawTasks: any): {
   const cleanTasks = arr.filter((t: any) => t && t.id !== '__jadwalpro_meta__');
   return {
     additionalTasks: cleanTasks,
+    originIdeaId: typeof metaItem?._metaOriginIdeaId === 'string' ? metaItem._metaOriginIdeaId : null,
     pausePeriods: Array.isArray(metaItem?._metaPausePeriods) ? metaItem._metaPausePeriods : [],
     revisionCycles: Array.isArray(metaItem?._metaRevisionCycles) ? metaItem._metaRevisionCycles : [],
     dayStatusMap:
@@ -297,51 +344,28 @@ export const db = {
   },
 
   async getCurrentUser(): Promise<UserProfile | null> {
-    const localSession = this.getSavedSession();
+    if (!supabase) return this.getSavedSession();
 
-    if (supabase) {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (session?.user) {
-          const meta = session.user.user_metadata || {};
-          const profile: UserProfile = {
-            id: session.user.id,
-            fullName: meta.full_name || session.user.email?.split('@')[0] || 'User',
-            phone: meta.phone || '-',
-            email: session.user.email || '',
-            avatarUrl: meta.avatar_url || undefined,
-          };
-          this.saveSession(profile);
-          return profile;
-        }
-      } catch (e) {
-        console.warn('Supabase getSession failed, using local session', e);
-      }
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !session?.user) {
+      clearSavedSession();
+      return null;
     }
-    return localSession;
+
+    const profile = profileFromAuth(session.user);
+    this.saveSession(profile);
+    return profile;
   },
 
   onAuthStateChange(callback: (user: UserProfile | null) => void): (() => void) | undefined {
     if (!supabase) return undefined;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
-        const meta = session.user.user_metadata || {};
-        const profile: UserProfile = {
-          id: session.user.id,
-          fullName: meta.full_name || session.user.email?.split('@')[0] || 'User',
-          phone: meta.phone || '-',
-          email: session.user.email || '',
-          avatarUrl: meta.avatar_url || undefined,
-        };
+        const profile = profileFromAuth(session.user);
         this.saveSession(profile);
         callback(profile);
-      } else if (event === 'SIGNED_OUT') {
-        safeStorage.removeItem(STORAGE_KEYS.SESSION);
-        safeStorage.removeItem('jadwalpro_current_user');
+      } else if (event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
+        clearSavedSession();
         callback(null);
       }
     });
@@ -354,7 +378,8 @@ export const db = {
     email: string;
     password: string;
     inviteCode?: string;
-  }): Promise<{ user?: UserProfile; error?: string }> {
+    plan?: SubscriptionPlanType;
+  }): Promise<{ user?: UserProfile; error?: string; emailConfirmationRequired?: boolean }> {
     const cleanEmail = payload.email.trim().toLowerCase();
     const cleanName = payload.fullName.trim();
     const cleanPhone = payload.phone.trim();
@@ -367,6 +392,7 @@ export const db = {
           data: {
             full_name: cleanName,
             phone: cleanPhone,
+            subscription_plan: payload.plan === 'pro_monthly' ? 'pro_monthly' : 'trial_14d',
             invite_code: payload.inviteCode?.trim().toUpperCase() || null,
           },
         },
@@ -376,23 +402,9 @@ export const db = {
         return { error: error?.message || 'Gagal mendaftar ke Supabase Auth' };
       }
 
-      const profile: UserProfile = {
-        id: data.user.id,
-        fullName: cleanName,
-        phone: cleanPhone,
-        email: cleanEmail,
-      };
+      if (!data.session) return { emailConfirmationRequired: true };
 
-      await supabase.from('profiles').upsert(
-        {
-          owner_id: profile.id,
-          full_name: profile.fullName,
-          phone: profile.phone,
-          email: profile.email,
-        },
-        { onConflict: 'owner_id' }
-      );
-
+      const profile = profileFromAuth(data.session.user);
       this.saveSession(profile);
       return { user: profile };
     }
@@ -426,25 +438,7 @@ export const db = {
         return { error: error?.message || 'Email atau password tidak sesuai' };
       }
 
-      const meta = data.user.user_metadata || {};
-      const profile: UserProfile = {
-        id: data.user.id,
-        fullName: meta.full_name || data.user.email?.split('@')[0] || 'User',
-        phone: meta.phone || '-',
-        email: data.user.email || cleanEmail,
-        avatarUrl: meta.avatar_url || undefined,
-      };
-
-      await supabase.from('profiles').upsert(
-        {
-          owner_id: profile.id,
-          full_name: profile.fullName,
-          phone: profile.phone,
-          email: profile.email,
-        },
-        { onConflict: 'owner_id' }
-      );
-
+      const profile = profileFromAuth(data.user);
       this.saveSession(profile);
       return { user: profile };
     }
@@ -460,15 +454,11 @@ export const db = {
   },
 
   async signOut(): Promise<void> {
-    safeStorage.removeItem(STORAGE_KEYS.SESSION);
-    safeStorage.removeItem('jadwalpro_current_user');
     if (supabase) {
-      try {
-        await supabase.auth.signOut();
-      } catch (err) {
-        console.warn('Sign out error:', err);
-      }
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
     }
+    clearSavedSession();
   },
 
   // --- 1.1 SETINGAN AKUN PRIBADI (UPDATE PROFIL & GANTI PASSWORD) ---
@@ -490,33 +480,14 @@ export const db = {
     };
 
     if (supabase) {
-      try {
-        const { error: authError } = await supabase.auth.updateUser({
-          data: {
-            full_name: updatedProfile.fullName,
-            phone: updatedProfile.phone,
-            avatar_url: updatedProfile.avatarUrl || '',
-          },
-        });
-        if (authError) {
-          console.warn('Supabase auth.updateUser warning:', authError);
-        }
-
-        const { error: dbError } = await supabase.from('profiles').upsert(
-          {
-            owner_id: updatedProfile.id,
-            full_name: updatedProfile.fullName,
-            phone: updatedProfile.phone,
-            email: updatedProfile.email,
-          },
-          { onConflict: 'owner_id' }
-        );
-        if (dbError) {
-          console.warn('Supabase profiles.upsert warning:', dbError);
-        }
-      } catch (err: any) {
-        console.warn('Gagal sinkron update profil ke Supabase:', err);
-      }
+      const { error } = await supabase.auth.updateUser({
+        data: {
+          full_name: updatedProfile.fullName,
+          phone: updatedProfile.phone,
+          avatar_url: updatedProfile.avatarUrl || '',
+        },
+      });
+      if (error) return { error: error.message };
     }
 
     this.saveSession(updatedProfile);
@@ -547,6 +518,12 @@ export const db = {
   },
 
   // --- 2. INISIALISASI & SINKRONISASI DATA ---
+  getVisibleOwnerIds(): string[] {
+    const session = this.getSavedSession();
+    if (!session) return [];
+    return [session.id, ...this.getTeamConnections(session.id).map((connection) => connection.ownerIdB)];
+  },
+
   init(): { projects: Project[]; entries: ScheduleEntry[]; attendance: AttendanceRecord[] } {
     // Hanya memuat data milik sesi atau akun yang terhubung.
     return {
@@ -569,61 +546,29 @@ export const db = {
     try {
       const session = this.getSavedSession();
       const currentUserId = userId || session?.id;
+      if (!currentUserId || session?.id !== currentUserId) return null;
 
-      const { data: connectionRowsForScope } = await supabase
-        .from('team_connections')
-        .select('owner_id_a, owner_id_b, status')
-        .or(`owner_id_a.eq.${currentUserId},owner_id_b.eq.${currentUserId}`);
+      const syncVersion = ++cloudSyncVersion;
+      const syncIsCurrent = () =>
+        syncVersion === cloudSyncVersion && this.getSavedSession()?.id === currentUserId;
+      const connections = await this.fetchTeamConnections(currentUserId);
+      if (!syncIsCurrent()) return null;
 
-      const allowedOwnerIds = new Set<string>([currentUserId || '']);
-      ((connectionRowsForScope as any[]) || []).forEach((row) => {
-        if (row.status !== 'connected') return;
-        allowedOwnerIds.add(row.owner_id_a);
-        allowedOwnerIds.add(row.owner_id_b);
-      });
-
-      let projQuery = supabase
-        .from('projects')
-        .select('id, name, color, ownerId:owner_id, ownerName:owner_name, programs, createdAt:created_at')
+      verifiedTeam = { ownerId: currentUserId, connections };
+      const allowedOwnerIds = new Set(this.getVisibleOwnerIds());
+      const ownerIds = [...allowedOwnerIds];
+      const projQuery = supabase.from('projects').select('*').in('owner_id', ownerIds)
         .order('created_at', { ascending: true });
-
-      let entQuery = supabase
-        .from('schedule_entries')
-        .select(
-          'id, date:entry_date, completedDate:completed_date, durationDays:duration_days, title, projectId:project_id, programId:program_id, status, notes, ownerId:owner_id, ownerName:owner_name, ownerPhone:owner_phone, ownerEmail:owner_email, createdAt:created_at, updatedAt:updated_at'
-        )
-        .order('entry_date', { ascending: true })
-        .order('created_at', { ascending: true });
-
-      let attQuery = supabase
-        .from('attendance')
-        .select(
-          'id, ownerId:owner_id, ownerName:owner_name, date:entry_date, type, checkInTime:check_in_time, checkOutTime:check_out_time, workDurationHours:work_duration_hours, regularWorkHours:regular_work_hours, overtimeHours:overtime_hours, shiftCategory:shift_category, shiftNotes:shift_notes, isLate:is_late, lateReason:late_reason, isOvertimeConfirmed:is_overtime_confirmed, overtimeReason:overtime_reason, checkInPhoto:check_in_photo, checkInLocation:check_in_location, checkOutPhoto:check_out_photo, checkOutLocation:check_out_location, notes, createdAt:created_at, updatedAt:updated_at'
-        )
+      const entQuery = supabase.from('schedule_entries').select('*').in('owner_id', ownerIds)
+        .order('entry_date', { ascending: true }).order('created_at', { ascending: true });
+      const attQuery = supabase.from('attendance').select('*').in('owner_id', ownerIds)
         .order('entry_date', { ascending: false });
-
-      const voiceQuery = supabase
-        .from('voice_memos')
-        .select('*')
-        .in('owner_id', Array.from(allowedOwnerIds))
+      const voiceQuery = supabase.from('voice_memos').select('*').in('owner_id', ownerIds)
         .order('created_at', { ascending: false });
-
-      const appraisalQuery = supabase
-        .from('work_appraisals')
-        .select('*')
-        .in('owner_id', Array.from(allowedOwnerIds))
+      const appraisalQuery = supabase.from('work_appraisals').select('*').in('owner_id', ownerIds)
         .order('created_at', { ascending: false });
-
-      const evidenceProfileQuery = supabase
-        .from('work_evidence_profiles')
-        .select('*')
-        .eq('owner_id', currentUserId)
-        .maybeSingle();
-
-      // PENTING: Gunakan select('*') agar aman dari error kolom jika skema Supabase belum di-migrate
-      projQuery = supabase.from('projects').select('*').order('created_at', { ascending: true });
-      entQuery = supabase.from('schedule_entries').select('*').order('entry_date', { ascending: true });
-      attQuery = supabase.from('attendance').select('*').order('entry_date', { ascending: false });
+      const evidenceProfileQuery = supabase.from('work_evidence_profiles').select('*')
+        .eq('owner_id', currentUserId).maybeSingle();
 
       const [
         { data: projData, error: projErr },
@@ -640,6 +585,8 @@ export const db = {
         appraisalQuery,
         evidenceProfileQuery,
       ]);
+
+      if (!syncIsCurrent()) return null;
 
       if (projErr || entErr || attErr || voiceErr || appraisalErr || evidenceProfileErr) {
         console.warn('Supabase fetch notice:', projErr || entErr || attErr || voiceErr || appraisalErr || evidenceProfileErr);
@@ -681,6 +628,7 @@ export const db = {
           suspendedDate: row.suspended_date || row.suspendedDate || null,
           durationDays: row.duration_days !== undefined ? row.duration_days : row.durationDays,
           additionalTasks: unpacked.additionalTasks,
+          originIdeaId: unpacked.originIdeaId,
           pausePeriods: row.pause_periods || row.pausePeriods || unpacked.pausePeriods,
           revisionCycles: row.revision_cycles || row.revisionCycles || unpacked.revisionCycles,
           dayStatusMap: row.day_status_map || row.dayStatusMap || unpacked.dayStatusMap,
@@ -724,25 +672,31 @@ export const db = {
               ...local,
               status: local.status,
               completedDate: local.completedDate,
-              suspendedDate: (local as any).suspendedDate || null,
-              additionalTasks: (local as any).additionalTasks || [],
+              suspendedDate: local.suspendedDate || null,
+              originIdeaId: local.originIdeaId ?? remote.originIdeaId,
+              additionalTasks: local.additionalTasks || [],
               notes: local.notes,
               updatedAt: local.updatedAt,
             } as ScheduleEntry);
 
             // Sinkronkan kembali perubahan status lokal ke Supabase jika remote berbeda
-            if (remote.status !== local.status) {
+            if (local.ownerId === currentUserId && localTime > remoteTime && remote.status !== local.status) {
               supabase
                 .from('schedule_entries')
                 .update({
                   status: local.status,
-                  suspended_date: (local as any).suspendedDate || null,
+                  suspended_date: local.suspendedDate || null,
                   completed_date: local.completedDate || null,
                   duration_days: local.durationDays || null,
-                  additional_tasks: (local as any).additionalTasks || [],
+                  additional_tasks: packAdditionalTasksWithMeta({
+                    ...local,
+                    originIdeaId: local.originIdeaId ?? remote.originIdeaId,
+                  }),
                   updated_at: local.updatedAt,
                 })
                 .eq('id', local.id)
+                .eq('owner_id', currentUserId)
+                .lt('updated_at', local.updatedAt)
                 .then(({ error }) => {
                   if (error) console.warn('Supabase resync status error:', error.message);
                 });
@@ -785,8 +739,13 @@ export const db = {
         allowedOwnerIds.has(attendance.ownerId || '')
       );
       const attendanceMap = new Map<string, AttendanceRecord>();
-      localAttendance.forEach((a) => attendanceMap.set(a.id, a));
-      remoteAttendance.forEach((a) => attendanceMap.set(a.id, a));
+      localAttendance.forEach((record) => attendanceMap.set(attendanceKey(record), record));
+      remoteAttendance.forEach((record) => {
+        const key = attendanceKey(record);
+        const local = attendanceMap.get(key);
+        const newer = local?.updatedAt && local.updatedAt > (record.updatedAt || '') ? local : record;
+        attendanceMap.set(key, { ...newer, id: record.id });
+      });
       const mergedAttendance = Array.from(attendanceMap.values());
 
       const remoteVoiceMemos = ((voiceData as any[]) || []).map((row) => ({
@@ -817,7 +776,7 @@ export const db = {
       const mergedVoiceMemos = Array.from(voiceMemoMap.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-      safeStorage.setItem(STORAGE_KEYS.VOICE_MEMOS, JSON.stringify(mergedVoiceMemos));
+
 
       const remoteWorkAppraisals = ((appraisalData as any[]) || []).map((row) => ({
         id: row.id,
@@ -859,12 +818,18 @@ export const db = {
           storagePath = signedPath ? signedPath.split('?')[0] : '';
         }
         if (!storagePath) continue;
+        try {
+          storagePath = decodeURIComponent(storagePath);
+        } catch {
+          continue;
+        }
         const { data: signedData } = await supabase.storage
           .from('work-evidence')
-          .createSignedUrl(decodeURIComponent(storagePath), 60 * 60 * 24 * 7);
-        if (signedData?.signedUrl) {
-          record.evidenceFileUrl = signedData.signedUrl;
-          record.screenshotUrl = signedData.signedUrl;
+          .createSignedUrl(storagePath, record.ownerId === currentUserId ? 7 * 24 * 60 * 60 : 15 * 60);
+        const signedUrl = signedData?.signedUrl;
+        if (signedUrl || record.ownerId !== currentUserId) {
+          record.evidenceFileUrl = signedUrl;
+          record.screenshotUrl = signedUrl;
         }
       }
 
@@ -879,7 +844,7 @@ export const db = {
       const mergedWorkAppraisals = Array.from(appraisalMap.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-      safeStorage.setItem(STORAGE_KEYS.WORK_APPRAISALS, JSON.stringify(mergedWorkAppraisals));
+      if (!syncIsCurrent()) return null;
 
       const remoteEvidenceProfile: WorkEvidenceWorkspaceProfile | null = evidenceProfileRow
         ? {
@@ -907,56 +872,17 @@ export const db = {
         safeStorage.setItem(STORAGE_KEYS.WORK_EVIDENCE_PROFILE, JSON.stringify(profiles));
       }
 
-      const localConnections = this.getTeamConnections();
-      const connectionMap = new Map<string, TeamConnection>();
-      localConnections.forEach((connection) => connectionMap.set(connection.id, connection));
-
-      try {
-        const { data: connectionRows, error: connectionError } = await supabase
-          .from('team_connections')
-          .select('*')
-          .or(`owner_id_a.eq.${currentUserId},owner_id_b.eq.${currentUserId}`);
-
-        if (!connectionError) {
-          ((connectionRows as any[]) || []).forEach((row) => {
-            const connection: TeamConnection = {
-              id: row.id,
-              ownerIdA: row.owner_id_a,
-              ownerNameA: row.owner_name_a || 'Akun A',
-              ownerEmailA: row.owner_email_a || undefined,
-              ownerIdB: row.owner_id_b,
-              ownerNameB: row.owner_name_b || 'Akun B',
-              ownerEmailB: row.owner_email_b || undefined,
-              roleB: row.role_b || undefined,
-              partnerOwnerId: row.owner_id_b,
-              partnerName: row.owner_name_b || undefined,
-              partnerEmail: row.owner_email_b || undefined,
-              roleLabel: row.role_b || undefined,
-              status: row.status === 'pending' ? 'pending' : 'connected',
-              autoSync: row.auto_sync !== false,
-              connectedAt: row.connected_at || row.created_at || new Date().toISOString(),
-            };
-            connectionMap.set(connection.id, connection);
-          });
-        }
-      } catch (connectionFetchError) {
-        console.warn('Supabase team connection fetch notice:', connectionFetchError);
-      }
-
-      const mergedConnections = Array.from(connectionMap.values()).filter(
-        (connection) => connection.ownerIdA === currentUserId || connection.ownerIdB === currentUserId
-      );
-      safeStorage.setItem(STORAGE_KEYS.TEAM_CONNECTIONS, JSON.stringify(mergedConnections));
-
-      safeStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(mergedProjects));
-      safeStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(mergedEntries));
-      safeStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(mergedAttendance));
+      this.saveVoiceMemos(mergedVoiceMemos);
+      this.saveWorkAppraisals(mergedWorkAppraisals);
+      this.saveProjects(mergedProjects);
+      this.saveEntries(mergedEntries);
+      this.saveAttendance(mergedAttendance);
 
       return {
         projects: mergedProjects,
         entries: mergedEntries,
         attendance: mergedAttendance,
-        teamConnections: mergedConnections,
+        teamConnections: connections,
         voiceMemos: mergedVoiceMemos,
         workAppraisals: mergedWorkAppraisals,
         workEvidenceProfile: remoteEvidenceProfile,
@@ -979,7 +905,7 @@ export const db = {
     }
 
     // Auto-recovery: Jika di key v3 kosong, pulihkan dari storage key sebelumnya (v2 atau v1)
-    if (list.length === 0) {
+    if (rawV3 === null) {
       const fallbackKeys = ['jadwalpro_projects_v2', 'jadwalpro_projects', 'jadwalpro_projects_backup'];
       for (const k of fallbackKeys) {
         const oldRaw = safeStorage.getItem(k);
@@ -998,14 +924,8 @@ export const db = {
 
     const session = this.getSavedSession();
     if (!session) return [];
-    const connections = this.getTeamConnections(session.id);
-    const allowedOwnerIds = new Set<string>([session.id]);
-    connections.forEach((connection) => {
-      allowedOwnerIds.add(connection.ownerIdA);
-      allowedOwnerIds.add(connection.ownerIdB);
-    });
     return list
-      .filter((project) => allowedOwnerIds.has(project.ownerId || ''))
+      .filter((project) => project.ownerId === session.id)
       .map((project) => ({
         ...project,
         programs: Array.isArray(project.programs) ? project.programs : [],
@@ -1013,7 +933,7 @@ export const db = {
   },
 
   saveProjects(projects: Project[]): void {
-    safeStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
+    saveOwnerRecords(STORAGE_KEYS.PROJECTS, projects, this.getSavedSession()?.id);
   },
 
   createProject(
@@ -1183,7 +1103,7 @@ export const db = {
     }
 
     // Auto-recovery: Jika di key v3 kosong, pulihkan dari storage key sebelumnya
-    if (list.length === 0) {
+    if (rawV3 === null) {
       const fallbackKeys = ['jadwalpro_entries_v2', 'jadwalpro_entries', 'jadwalpro_entries_backup'];
       for (const k of fallbackKeys) {
         const oldRaw = safeStorage.getItem(k);
@@ -1202,17 +1122,11 @@ export const db = {
 
     const session = this.getSavedSession();
     if (!session) return [];
-    const connections = this.getTeamConnections(session.id);
-    const allowedOwnerIds = new Set<string>([session.id]);
-    connections.forEach((connection) => {
-      allowedOwnerIds.add(connection.ownerIdA);
-      allowedOwnerIds.add(connection.ownerIdB);
-    });
-    return list.filter((entry) => allowedOwnerIds.has(entry.ownerId || ''));
+    return list.filter((entry) => entry.ownerId === session.id);
   },
 
   saveEntries(entries: ScheduleEntry[]): void {
-    safeStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(entries));
+    saveOwnerRecords(STORAGE_KEYS.ENTRIES, entries, this.getSavedSession()?.id);
   },
 
   saveEntry(entry: ScheduleEntry): void {
@@ -1268,7 +1182,7 @@ export const db = {
           id: newEntry.id,
           entry_date: newEntry.date,
           completed_date: newEntry.completedDate,
-          suspended_date: (newEntry as any).suspendedDate || null,
+          suspended_date: newEntry.suspendedDate || null,
           duration_days: newEntry.durationDays,
           additional_tasks: packAdditionalTasksWithMeta(newEntry),
           title: newEntry.title,
@@ -1315,14 +1229,15 @@ export const db = {
       if (payload.programId !== undefined) dbUpdate.program_id = payload.programId;
       if (payload.status !== undefined) dbUpdate.status = payload.status;
       if (payload.notes !== undefined) dbUpdate.notes = payload.notes;
-      if ((payload as any).completedDate !== undefined) dbUpdate.completed_date = (payload as any).completedDate;
-      if ((payload as any).suspendedDate !== undefined) dbUpdate.suspended_date = (payload as any).suspendedDate;
-      if ((payload as any).durationDays !== undefined) dbUpdate.duration_days = (payload as any).durationDays;
+      if (payload.completedDate !== undefined) dbUpdate.completed_date = payload.completedDate;
+      if (payload.suspendedDate !== undefined) dbUpdate.suspended_date = payload.suspendedDate;
+      if (payload.durationDays !== undefined) dbUpdate.duration_days = payload.durationDays;
       if (
-        (payload as any).additionalTasks !== undefined ||
-        (payload as any).pausePeriods !== undefined ||
-        (payload as any).revisionCycles !== undefined ||
-        (payload as any).dayStatusMap !== undefined
+        payload.originIdeaId !== undefined ||
+        payload.additionalTasks !== undefined ||
+        payload.pausePeriods !== undefined ||
+        payload.revisionCycles !== undefined ||
+        payload.dayStatusMap !== undefined
       ) {
         dbUpdate.additional_tasks = packAdditionalTasksWithMeta(updatedTarget);
       }
@@ -1383,14 +1298,8 @@ export const db = {
       if (!Array.isArray(list)) return [];
       const session = this.getSavedSession();
       if (!session) return [];
-      const connections = this.getTeamConnections(session.id);
-      const allowedOwnerIds = new Set<string>([session.id]);
-      connections.forEach((connection) => {
-        allowedOwnerIds.add(connection.ownerIdA);
-        allowedOwnerIds.add(connection.ownerIdB);
-      });
       return list.filter((attendance) =>
-        allowedOwnerIds.has(attendance.ownerId || '')
+        attendance.ownerId === session.id
       );
     } catch {
       return [];
@@ -1398,7 +1307,7 @@ export const db = {
   },
 
   saveAttendance(records: AttendanceRecord[]): void {
-    safeStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(records));
+    saveOwnerRecords(STORAGE_KEYS.ATTENDANCE, records, this.getSavedSession()?.id);
   },
 
   async recordAttendance(
@@ -1622,7 +1531,6 @@ export const db = {
 
     if (supabase) {
       const dbPayload = {
-        id: updatedItem.id,
         owner_id: updatedItem.ownerId,
         owner_name: updatedItem.ownerName,
         entry_date: updatedItem.date,
@@ -1647,59 +1555,19 @@ export const db = {
       };
 
       try {
-        // 1. Pastikan profil owner ada di Supabase agar tidak ditolak foreign key
-        try {
-          await supabase.from('profiles').upsert(
-            {
-              owner_id: updatedItem.ownerId,
-              full_name: updatedItem.ownerName || 'User',
-            },
-            { onConflict: 'owner_id' }
-          );
-        } catch {}
-
-        // 2. Cek apakah baris absensi untuk (owner_id, entry_date) sudah ada di Supabase
-        const { data: existingRows } = await supabase
+        const { data, error } = await supabase
           .from('attendance')
+          .upsert(dbPayload, { onConflict: 'owner_id,entry_date' })
           .select('id')
-          .eq('owner_id', updatedItem.ownerId)
-          .eq('entry_date', updatedItem.date)
-          .limit(1);
+          .single();
+        if (error) throw error;
+        if (this.getSavedSession()?.id !== updatedItem.ownerId) return updatedList;
 
-        const existingRemoteId = existingRows && existingRows.length > 0 ? existingRows[0].id : null;
-
-        const corePayload = {
-          id: existingRemoteId || updatedItem.id,
-          owner_id: updatedItem.ownerId,
-          owner_name: updatedItem.ownerName,
-          entry_date: updatedItem.date,
-          type: updatedItem.type,
-          check_in_time: updatedItem.checkInTime,
-          check_out_time: updatedItem.checkOutTime,
-          work_duration_hours: updatedItem.workDurationHours,
-          notes: updatedItem.notes,
-          updated_at: now,
-        };
-
-        if (existingRemoteId) {
-          const { id: _ignoreId, ...updateFields } = { ...dbPayload, id: existingRemoteId };
-          const { error: updErr } = await supabase
-            .from('attendance')
-            .update(updateFields)
-            .eq('id', existingRemoteId);
-          if (updErr) {
-            const { id: _ignoreCoreId, ...coreUpdateFields } = corePayload;
-            await supabase.from('attendance').update(coreUpdateFields).eq('id', existingRemoteId);
-          }
-        } else {
-          const { error: insErr } = await supabase.from('attendance').insert(dbPayload);
-          if (insErr) {
-            const { error: coreInsErr } = await supabase.from('attendance').insert(corePayload);
-            if (coreInsErr) {
-              await supabase.from('attendance').upsert(corePayload, { onConflict: 'id' });
-            }
-          }
-        }
+        const synced = this.getAttendance().map((record) =>
+          attendanceKey(record) === attendanceKey(updatedItem) ? { ...record, id: data.id } : record
+        );
+        this.saveAttendance(synced);
+        return synced;
       } catch (err) {
         console.error('Supabase attendance save error:', err);
       }
@@ -1909,20 +1777,14 @@ export const db = {
       if (!Array.isArray(list)) return [];
       const session = this.getSavedSession();
       if (!session) return [];
-      const connections = this.getTeamConnections(session.id);
-      const allowedOwnerIds = new Set<string>([session.id]);
-      connections.forEach((connection) => {
-        allowedOwnerIds.add(connection.ownerIdA);
-        allowedOwnerIds.add(connection.ownerIdB);
-      });
-      return list.filter((memo) => allowedOwnerIds.has(memo.ownerId || ''));
+      return list.filter((memo) => memo.ownerId === session.id);
     } catch {
       return [];
     }
   },
 
   saveVoiceMemos(memos: VoiceMemoRecord[]): void {
-    safeStorage.setItem(STORAGE_KEYS.VOICE_MEMOS, JSON.stringify(memos));
+    saveOwnerRecords(STORAGE_KEYS.VOICE_MEMOS, memos, this.getSavedSession()?.id);
   },
 
   addVoiceMemo(memo: VoiceMemoRecord): VoiceMemoRecord[] {
@@ -1990,20 +1852,14 @@ export const db = {
       if (!Array.isArray(list)) return [];
       const session = this.getSavedSession();
       if (!session) return [];
-      const connections = this.getTeamConnections(session.id);
-      const allowedOwnerIds = new Set<string>([session.id]);
-      connections.forEach((connection) => {
-        allowedOwnerIds.add(connection.ownerIdA);
-        allowedOwnerIds.add(connection.ownerIdB);
-      });
-      return list.filter((record) => allowedOwnerIds.has(record.ownerId || ''));
+      return list.filter((record) => record.ownerId === session.id);
     } catch {
       return [];
     }
   },
 
   saveWorkAppraisals(records: WorkAppraisalRecord[]): void {
-    safeStorage.setItem(STORAGE_KEYS.WORK_APPRAISALS, JSON.stringify(records));
+    saveOwnerRecords(STORAGE_KEYS.WORK_APPRAISALS, records, this.getSavedSession()?.id);
   },
 
   async uploadWorkEvidence(
@@ -2212,7 +2068,7 @@ export const db = {
 
     const expiresAt = data.expires_at || data.current_period_end;
     const status =
-      expiresAt && new Date(expiresAt).getTime() <= Date.now()
+      data.status !== 'pending' && expiresAt && new Date(expiresAt).getTime() <= Date.now()
         ? 'expired'
         : (data.status as SubscriptionStatus);
 
@@ -2226,8 +2082,8 @@ export const db = {
       inviteCodeUsed: Boolean(data.invite_code_used),
       pricePerMonth: Number(data.price_per_month) || 32000,
       startedAt: data.started_at || new Date().toISOString(),
-      expiresAt: expiresAt || new Date().toISOString(),
-      currentPeriodEnd: data.current_period_end || expiresAt || new Date().toISOString(),
+      expiresAt: expiresAt || '',
+      currentPeriodEnd: data.current_period_end || expiresAt || undefined,
       lastPaymentDate: data.last_payment_date || null,
       paymentMethod: data.payment_method || null,
       paymentGatewayId: data.payment_gateway_id || null,
@@ -2300,16 +2156,17 @@ export const db = {
     }
   },
 
-  getSubscription(user?: UserProfile | null): SubscriptionInfo {
+  getSubscription(user?: UserProfile | null): SubscriptionInfo | null {
     const activeUser = user || this.getSavedSession();
     const userId = activeUser?.id || 'owner-local-admin';
     const userEmail = activeUser?.email || 'user@buktikerja.com';
     const userName = activeUser?.fullName || 'User';
 
     const map = this.getAllSubscriptions();
-    let sub = map[userId] || map[userEmail];
+    let sub = map[userId] || (!supabase ? map[userEmail] : undefined);
 
     if (!sub) {
+      if (supabase) return null;
       const now = new Date();
       const exp = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
       sub = {
@@ -2334,7 +2191,7 @@ export const db = {
 
     // Fallback lokal hanya untuk UI awal. Supabase tetap menjadi sumber kebenaran.
     if (new Date(sub.expiresAt).getTime() <= Date.now()) {
-      if (sub.status !== 'expired') {
+      if (sub.status !== 'expired' && sub.status !== 'pending') {
         sub = { ...sub, status: 'expired' };
         map[userId] = sub;
         map[userEmail] = sub;
@@ -2400,186 +2257,72 @@ export const db = {
     map[user.id] = sub;
     if (user.email) map[user.email] = sub;
     this.saveAllSubscriptions(map);
-    if (supabase) {
-      supabase
-        .from('subscriptions')
-        .upsert(
-          {
-            user_id: sub.userId,
-            user_email: sub.userEmail,
-            user_name: sub.userName,
-            plan: sub.plan,
-            status: sub.status,
-            trial_used: Boolean(sub.trialUsed),
-            invite_code_used: false,
-            price_per_month: sub.pricePerMonth,
-            started_at: sub.startedAt,
-            expires_at: sub.expiresAt,
-            current_period_end: sub.currentPeriodEnd,
-            last_payment_date: sub.lastPaymentDate || null,
-            payment_method: sub.paymentMethod || 'Trial 7 Hari',
-            invoice_history: sub.invoiceHistory || [],
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id' }
-        )
-        .then(() => {});
-    }
     return sub;
   },
 
-  // --- 13. FITUR AUTO CONNECT & TEAM CONNECT (MENYATUKAN PROYEK, KALENDER & LAPORAN AKUN A & AKUN B) ---
+  async fetchTeamConnections(ownerId: string): Promise<TeamConnection[]> {
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('team_connections')
+      .select('id, owner_id_a, owner_name_a, owner_id_b, owner_name_b, role_b, status, auto_sync, accepted_at, connected_at')
+      .or(`owner_id_a.eq.${ownerId},owner_id_b.eq.${ownerId}`);
+    if (error) throw error;
+    return (data || []).map((row): TeamConnection => ({
+      id: row.id,
+      ownerIdA: row.owner_id_a,
+      ownerNameA: row.owner_name_a,
+      ownerIdB: row.owner_id_b,
+      ownerNameB: row.owner_name_b,
+      roleB: row.role_b || undefined,
+      roleLabel: row.role_b || undefined,
+      status: row.status === 'connected' && row.accepted_at ? 'connected' : 'pending',
+      autoSync: row.auto_sync,
+      connectedAt: row.accepted_at || row.connected_at,
+    }));
+  },
+
   getTeamConnections(ownerId?: string): TeamConnection[] {
-    const raw = safeStorage.getItem(STORAGE_KEYS.TEAM_CONNECTIONS);
-    let list: TeamConnection[] = [];
-    if (raw) {
-      try {
-        list = JSON.parse(raw) || [];
-      } catch {
-        list = [];
-      }
-    }
-    const session = this.getSavedSession();
-    const scopedOwnerId = ownerId || session?.id;
-    if (!scopedOwnerId) return [];
-    list = list.filter(
-      (connection) =>
-        connection.status === 'connected' &&
-        (connection.ownerIdA === scopedOwnerId || connection.ownerIdB === scopedOwnerId)
-    );
-    return list
-      .filter((c) => c.ownerIdA === scopedOwnerId || c.ownerIdB === scopedOwnerId)
-      .map((connection) => {
-        if (connection.ownerIdA === scopedOwnerId) return connection;
-        return {
-          ...connection,
-          ownerIdA: connection.ownerIdB,
-          ownerNameA: connection.ownerNameB,
-          ownerEmailA: connection.ownerEmailB,
-          ownerIdB: connection.ownerIdA,
-          ownerNameB: connection.ownerNameA,
-          ownerEmailB: connection.ownerEmailA,
-        };
+    const scopedOwnerId = ownerId || this.getSavedSession()?.id;
+    if (!verifiedTeam || verifiedTeam.ownerId !== scopedOwnerId) return [];
+    return verifiedTeam.connections
+      .filter((connection) => connection.status === 'connected')
+      .map((connection) => connection.ownerIdA === scopedOwnerId ? connection : {
+        ...connection,
+        ownerIdA: connection.ownerIdB,
+        ownerNameA: connection.ownerNameB,
+        ownerIdB: connection.ownerIdA,
+        ownerNameB: connection.ownerNameA,
       });
   },
 
-  saveTeamConnections(list: TeamConnection[]): void {
-    safeStorage.setItem(STORAGE_KEYS.TEAM_CONNECTIONS, JSON.stringify(list));
+  async requestTeamConnection(ownerId: string, role: string): Promise<void> {
+    if (!supabase) throw new Error('Team Connect memerlukan Supabase.');
+    const { error } = await supabase.rpc('request_team_connection', {
+      p_owner_id: ownerId,
+      p_role: role,
+    });
+    if (error) throw new Error(error.message);
   },
 
-  connectPartnerByOwnerId(
-    currentUser: UserProfile,
-    targetOwnerIdRaw: string,
-    targetNameInput?: string,
-    targetRoleInput?: string
-  ): {
-    connections: TeamConnection[];
-    partnerId: string;
-    partnerName: string;
-    projects: Project[];
-    entries: ScheduleEntry[];
-    attendance: AttendanceRecord[];
-  } {
-    const cleanTargetId = targetOwnerIdRaw.trim();
-    const allConnections = this.getTeamConnections();
-    const allProjects = this.getProjects();
-    const allEntries = this.getEntries();
-    const allAttendance = this.getAttendance();
+  async acceptTeamConnection(connectionId: string): Promise<void> {
+    if (!supabase) throw new Error('Team Connect memerlukan Supabase.');
+    const { data, error } = await supabase.rpc('accept_team_connection', { p_connection_id: connectionId });
+    if (error || !data) throw new Error(error?.message || 'Undangan sudah berubah atau tidak tersedia.');
+  },
 
-    // Cari apakah akun B sudah memiliki proyek / jadwal / absensi di dalam database
-    const existingPartnerEntry = allEntries.find((e) => e.ownerId === cleanTargetId);
-    const existingPartnerProj = allProjects.find((p) => p.ownerId === cleanTargetId);
-    const existingPartnerAtt = allAttendance.find((a) => a.ownerId === cleanTargetId);
-
-    const partnerName =
-      (targetNameInput && targetNameInput.trim()) ||
-      existingPartnerEntry?.ownerName ||
-      existingPartnerProj?.ownerName ||
-      existingPartnerAtt?.ownerName ||
-      `Partner Tim (${cleanTargetId.slice(0, 8)})`;
-
-    const partnerRole = (targetRoleInput && targetRoleInput.trim()) || 'Kolaborator Proyek & Operasional';
-
-    // Simpan atau perbarui koneksi Akun A <-> Akun B
-    const existingConnIdx = allConnections.findIndex(
-      (c) =>
-        (c.ownerIdA === currentUser.id && c.ownerIdB === cleanTargetId) ||
-        (c.ownerIdA === cleanTargetId && c.ownerIdB === currentUser.id)
-    );
-
-    const nowIso = new Date().toISOString();
-    const newConn: TeamConnection = {
-      id: existingConnIdx >= 0 ? allConnections[existingConnIdx].id : `conn-${Date.now().toString(36)}`,
-      ownerIdA: currentUser.id,
-      ownerNameA: currentUser.fullName,
-      ownerEmailA: currentUser.email,
-      ownerIdB: cleanTargetId,
-      ownerNameB: partnerName,
-      roleB: partnerRole,
-      partnerOwnerId: cleanTargetId,
-      partnerName: partnerName,
-      partnerEmail: `${cleanTargetId}@buktikerja.id`,
-      roleLabel: partnerRole,
-      status: 'connected',
-      autoSync: true,
-      connectedAt: nowIso,
-    };
-
-    let updatedConnections: TeamConnection[];
-    if (existingConnIdx >= 0) {
-      updatedConnections = [...allConnections];
-      updatedConnections[existingConnIdx] = newConn;
-    } else {
-      updatedConnections = [newConn, ...allConnections];
-    }
-    this.saveTeamConnections(updatedConnections);
-    if (supabase) {
-      supabase
-        .from('team_connections')
-        .upsert(
-          {
-            id: newConn.id,
-            owner_id_a: newConn.ownerIdA,
-            owner_name_a: newConn.ownerNameA,
-            owner_email_a: newConn.ownerEmailA || '',
-            owner_id_b: newConn.ownerIdB,
-            owner_name_b: newConn.ownerNameB,
-            owner_email_b: newConn.ownerEmailB || '',
-            role_b: newConn.roleB || 'Partner Kolaborasi (Akun B)',
-            status: newConn.status,
-            auto_sync: newConn.autoSync,
-            connected_at: newConn.connectedAt,
-          },
-          { onConflict: 'owner_id_a,owner_id_b' }
+  async removeTeamConnection(connectionId: string): Promise<void> {
+    if (!supabase) throw new Error('Team Connect memerlukan Supabase.');
+    const { data, error } = await supabase.rpc('remove_team_connection', { p_connection_id: connectionId });
+    if (error || !data) throw new Error(error?.message || 'Koneksi sudah berubah atau tidak tersedia.');
+    ++cloudSyncVersion;
+    if (verifiedTeam) {
+      const removed = verifiedTeam.connections.find((connection) => connection.id === connectionId);
+      const partnerId = removed?.ownerIdA === verifiedTeam.ownerId ? removed.ownerIdB : removed?.ownerIdA;
+      verifiedTeam.connections = verifiedTeam.connections.filter((connection) =>
+        connection.id !== connectionId && (
+          removed?.status !== 'connected' || (connection.ownerIdA !== partnerId && connection.ownerIdB !== partnerId)
         )
-        .then(() => {});
+      );
     }
-
-    return {
-      connections: updatedConnections.filter(
-        (c) => c.ownerIdA === currentUser.id || c.ownerIdB === currentUser.id
-      ),
-      partnerId: cleanTargetId,
-      partnerName,
-      projects: allProjects,
-      entries: allEntries,
-      attendance: allAttendance,
-    };
-  },
-
-  removeTeamConnection(connectionId: string, currentOwnerId?: string): TeamConnection[] {
-    const updated = this.getTeamConnections().filter((c) => c.id !== connectionId);
-    this.saveTeamConnections(updated);
-    if (supabase) {
-      supabase
-        .from('team_connections')
-        .delete()
-        .eq('id', connectionId)
-        .then(({ error }) => {
-          if (error) console.warn('Supabase remove team connection error:', error.message);
-        });
-    }
-    if (!currentOwnerId) return updated;
-    return updated.filter((c) => c.ownerIdA === currentOwnerId || c.ownerIdB === currentOwnerId);
   },
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
@@ -84,33 +84,7 @@ import {
   Send,
 } from 'lucide-react';
 import AuthPage from './AuthPage';
-const GEMINI_GENERATE_MODEL = 'gemini-2.5-flash';
-const GEMINI_REPORT_MODELS = [
-  GEMINI_GENERATE_MODEL,
-  'gemini-flash-latest',
-  'gemini-2.0-flash',
-] as const;
-
-async function requestGeminiReport(apiKey: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<Response | null> {
-  for (const model of GEMINI_REPORT_MODELS) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal,
-          body: JSON.stringify(body),
-        }
-      );
-      if (response.ok) return response;
-      if (response.status !== 404) return response;
-    } catch (error) {
-      console.warn(`Gemini report model ${model} unavailable:`, error);
-    }
-  }
-  return null;
-}
+import { geminiImage, requestGemini } from './gemini';
 import {
   SubscriptionModal,
   SubscriptionPaywallGate,
@@ -1482,10 +1456,11 @@ export default function App() {
     });
   }, [activeMainTab]);
 
-  // State User & Auth (Auto-login membaca sesi tersimpan langsung saat inisialisasi)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
-    db.getSavedSession ? db.getSavedSession() : null
+    isSupabaseConfigured ? null : db.getSavedSession()
   );
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [loadedOwnerId, setLoadedOwnerId] = useState<string>();
 
   // State Data Jadwal, Proyek, & Absensi
   const [projects, setProjects] = useState<Project[]>([]);
@@ -1762,8 +1737,8 @@ export default function App() {
   // State Fitur AUTO CONNECT & Halaman TEAM CONNECT (Akun A + Akun B)
   const [teamConnections, setTeamConnections] = useState<TeamConnection[]>([]);
   const [partnerOwnerIdInput, setPartnerOwnerIdInput] = useState<string>('');
-  const [partnerNameInput, setPartnerNameInput] = useState<string>('');
-  const [partnerRoleInput, setPartnerRoleInput] = useState<string>('Partner Kolaborasi (Akun B)');
+  const [teamInvitations, setTeamInvitations] = useState<TeamConnection[]>([]);
+  const [teamActionPending, setTeamActionPending] = useState(false);
   const [teamCalendarFilter, setTeamCalendarFilter] = useState<'ALL' | 'ACCOUNT_A' | 'ACCOUNT_B'>('ALL');
 
   // State Form Cepat Penambahan Pekerjaan & Catatan Revisi
@@ -2077,72 +2052,60 @@ export default function App() {
     openDayDrawer(targetDate);
   };
 
-  // Inisialisasi Data & Sinkronisasi Sesi (Auto-Login & Sinkronisasi Cloud)
-  useEffect(() => {
-    const saved = db.getSavedSession ? db.getSavedSession() : null;
-    if (saved && !currentUser) {
-      setCurrentUser(saved);
-    }
+  useEffect(() => db.onAuthStateChange((user) => {
+    setCurrentUser(user);
+    setAuthReady(true);
+  }), []);
 
-    const { projects: initProj, entries: initEnt, attendance: initAtt } = db.init();
-    setProjects(initProj);
-    setEntries(initEnt);
-    if (initAtt && initAtt.length > 0) {
-      setAttendance(initAtt);
-    } else if (db.getAttendance) {
-      setAttendance(db.getAttendance());
-    }
-
-    if (db.getAIPerformances) {
-      setAiPerformances(db.getAIPerformances());
-    }
-    if (db.getReminders) {
-      setReminders(db.getReminders());
-    }
-
-    if (db.getCurrentUser) {
-      db.getCurrentUser().then((user: UserProfile | null) => {
-        if (user) {
-          setCurrentUser(user);
-          if (db.saveSession) db.saveSession(user);
-          if (db.fetchFromSupabase) {
-            db.fetchFromSupabase(user.id).then((remote: any) => {
-              if (remote) {
-                setProjects(remote.projects);
-                setEntries(remote.entries);
-                if (remote.attendance) setAttendance(remote.attendance);
-                if (remote.teamConnections) setTeamConnections(db.getTeamConnections(user.id));
-                if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
-                if (remote.workAppraisals) {
-                  setSavedAppraisals(remote.workAppraisals);
-                  setCurrentAppraisal(remote.workAppraisals[0] || null);
-                }
-                if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
-              }
-            });
-          }
-        }
-      });
-    }
-
-    const unsub = db.onAuthStateChange?.((user) => {
-      if (user) {
-        setCurrentUser(user);
-        if (db.saveSession) db.saveSession(user);
-      }
-    });
-
-    return () => {
-      unsub?.();
-    };
-  }, []);
+  const currentUserId = currentUser?.id;
+  const refreshTeamWorkspace = useCallback(async () => {
+    if (!currentUserId) return;
+    const remote = await db.fetchFromSupabase(currentUserId);
+    if (!remote || db.getSavedSession()?.id !== currentUserId) return;
+    setProjects(remote.projects);
+    setEntries(remote.entries);
+    setAttendance(remote.attendance);
+    setTeamConnections(db.getTeamConnections(currentUserId));
+    setTeamInvitations(remote.teamConnections.filter((connection) => connection.status === 'pending'));
+    setSavedVoiceMemos(remote.voiceMemos);
+    setSavedAppraisals(remote.workAppraisals);
+    const visibleOwners = new Set(db.getVisibleOwnerIds());
+    setCurrentAppraisal((current) =>
+      current && visibleOwners.has(current.ownerId) ? current : remote.workAppraisals[0] || null
+    );
+    if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
+  }, [currentUserId]);
 
   useEffect(() => {
-    if (currentUser && db.saveSession) {
-      db.saveSession(currentUser);
-    }
-  }, [currentUser]);
+    if (!currentUserId || !isSupabaseConfigured) return;
+    void refreshTeamWorkspace();
+    const onFocus = () => { void refreshTeamWorkspace(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [currentUserId, refreshTeamWorkspace]);
 
+  useEffect(() => {
+    if (activeMainTab === 'team_connect') void refreshTeamWorkspace();
+  }, [activeMainTab, refreshTeamWorkspace]);
+  useEffect(() => {
+    if (!currentUserId) {
+      setLoadedOwnerId(undefined);
+      return;
+    }
+
+    const { projects, entries, attendance } = db.init();
+    setProjects(projects);
+    setEntries(entries);
+    setAttendance(attendance);
+    setAiPerformances(db.getAIPerformances());
+    setReminders(db.getReminders());
+    setIdeas(db.getIdeas());
+    setSavedVoiceMemos(db.getVoiceMemos());
+    const appraisals = db.getWorkAppraisals();
+    setSavedAppraisals(appraisals);
+    setCurrentAppraisal(appraisals[0] || null);
+    setLoadedOwnerId(currentUserId);
+  }, [currentUserId]);
 
   // Helper Pengiriman Notifikasi Pop-up (Hybrid: Tauri Native macOS + Service Worker Background + Web Notification)
   const sendPopUpNotification = async (title: string, options: { body?: string; icon?: string }) => {
@@ -2721,10 +2684,14 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (db.signOut) await db.signOut();
-    setCurrentUser(null);
-    setSelectedDate(null);
-    showToast('Berhasil keluar dari akun');
+    try {
+      await db.signOut();
+      setCurrentUser(null);
+      setSelectedDate(null);
+      showToast('Berhasil keluar dari akun');
+    } catch (error) {
+      showToast(error instanceof Error ? `Gagal keluar dari akun. ${error.message}` : 'Gagal keluar dari akun');
+    }
   };
 
   // HANDLERS SETINGAN AKUN PRIBADI (PROFIL & PASSWORD)
@@ -3673,81 +3640,55 @@ export default function App() {
     if (!currentUser) {
       setSubscription(null);
       setTeamConnections([]);
+      setTeamInvitations([]);
       setWorkEvidenceProfile(null);
       return;
     }
-    if (db.getSubscription) {
-      const sub = db.getSubscription(currentUser);
-      setSubscription(sub);
-      if ((db as any).fetchRemoteSubscription) {
-        void (db as any).fetchRemoteSubscription(currentUser.id).then((remoteSub: SubscriptionInfo | null) => {
-          if (remoteSub) {
-            setSubscription(remoteSub);
-          }
-        });
-      }
-    }
-    if (db.getTeamConnections) {
-      const conns = db.getTeamConnections(currentUser.id);
-      setTeamConnections(conns);
-    }
-    if ((db as any).getWorkEvidenceProfile) {
-      setWorkEvidenceProfile((db as any).getWorkEvidenceProfile(currentUser.id));
-    }
+    setSubscription(db.getSubscription(currentUser));
+    setTeamConnections(db.getTeamConnections(currentUser.id));
+    setWorkEvidenceProfile(db.getWorkEvidenceProfile(currentUser.id));
+    let active = true;
+    void db.fetchRemoteSubscription(currentUser.id).then((remoteSub) => {
+      if (active && remoteSub) setSubscription(remoteSub);
+    });
+    return () => { active = false; };
   }, [currentUser]);
 
-  const handleConnectPartnerByOwnerId = (
-    e?: React.FormEvent,
-    customOwnerId?: string,
-    customPartnerName?: string
-  ) => {
-    if (e) e.preventDefault();
-    if (!currentUser || !db.connectPartnerByOwnerId) return;
-    const targetId = (customOwnerId ?? partnerOwnerIdInput).trim();
-    const targetName = (customPartnerName ?? partnerNameInput).trim();
-    if (!targetId) {
-      showToast('Masukkan Owner ID Akun B terlebih dahulu');
+  const handleTeamAction = async (action: 'invite' | 'accept' | 'remove', target: string) => {
+    if (!currentUser || teamActionPending) return;
+    if (!target || (action === 'invite' && target.toLowerCase() === currentUser.id)) {
+      showToast('Masukkan Owner ID akun lain yang valid.');
       return;
     }
-    if (targetId === currentUser.id) {
-      showToast('Tidak dapat menghubungkan Owner ID milik Anda sendiri');
-      return;
-    }
-    const res = db.connectPartnerByOwnerId(
-      currentUser,
-      targetId,
-      targetName || undefined,
-      partnerRoleInput
-    );
-    setTeamConnections(res.connections);
-    setProjects(db.getProjects());
-    setEntries(db.getEntries());
-    setAttendance(db.getAttendance());
-    setPartnerOwnerIdInput('');
-    setPartnerNameInput('');
-    showToast(`Auto-Connect berhasil! Akun "${res.partnerName}" (${res.partnerId}) kini terhubung di TEAM CONNECT.`);
-    if (db.fetchFromSupabase) {
-      void db.fetchFromSupabase(currentUser.id).then((remote) => {
-        if (!remote) return;
-        setProjects(remote.projects);
-        setEntries(remote.entries);
-        setAttendance(remote.attendance);
-        setTeamConnections(db.getTeamConnections(currentUser.id));
-        if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
-        if (remote.workAppraisals) {
-          setSavedAppraisals(remote.workAppraisals);
-          setCurrentAppraisal(remote.workAppraisals[0] || null);
-        }
-        if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
-      });
-    }
-  };
 
-  const handleRemoveTeamConnection = (connId: string) => {
-    if (!currentUser || !db.removeTeamConnection) return;
-    const next = db.removeTeamConnection(connId, currentUser.id);
-    setTeamConnections(next);
-    showToast('Koneksi tim berhasil dilepas');
+    setTeamActionPending(true);
+    try {
+      if (action === 'invite') {
+        await db.requestTeamConnection(target, 'Kolaborator Proyek & Operasional');
+        setPartnerOwnerIdInput('');
+        showToast('Undangan tim tercatat. Akses dibuka setelah penerima menyetujui.');
+      } else if (action === 'accept') {
+        await db.acceptTeamConnection(target);
+        showToast('Undangan disetujui. Koneksi tim aktif.');
+      } else {
+        await db.removeTeamConnection(target);
+        setTeamConnections(db.getTeamConnections(currentUser.id));
+        setTeamInvitations((invitations) => invitations.filter((invitation) => invitation.id !== target));
+        setProjects(db.getProjects());
+        setEntries(db.getEntries());
+        setAttendance(db.getAttendance());
+        setSavedVoiceMemos(db.getVoiceMemos());
+        const appraisals = db.getWorkAppraisals();
+        setSavedAppraisals(appraisals);
+        setCurrentAppraisal((current) => appraisals.find((item) => item.id === current?.id) ?? null);
+        showToast('Undangan atau koneksi tim berhasil dihapus.');
+      }
+      await refreshTeamWorkspace();
+    } catch (error) {
+      showToast(`Gagal memperbarui Team Connect. ${error instanceof Error ? error.message : ''}`);
+    } finally {
+      setTeamActionPending(false);
+    }
   };
 
   const resetEntryForm = (defaultProjId = '') => {
@@ -5152,31 +5093,18 @@ export default function App() {
   };
 
   const analyzeEvidenceScreenshot = async (dataUrl: string, file: File) => {
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      showToast('Screenshot tersimpan. Tambahkan VITE_GEMINI_API_KEY untuk analisis otomatis gambar.');
-      return;
-    }
-
-    const commaIndex = dataUrl.indexOf(',');
-    if (commaIndex < 0) return;
-    const base64Data = dataUrl.slice(commaIndex + 1);
+    if (!isSupabaseConfigured) return;
     const fields = workEvidenceProfile?.fields || [];
 
     setIsAnalyzingEvidenceScreenshot(true);
     showToast('Gemini sedang membaca angka, teks, dan detail pada screenshot...');
 
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [
-                {
-                  text: `Anda adalah mesin OCR dan Vision AI untuk bukti pekerjaan.
+      const response = await requestGemini({
+        contents: [{
+          parts: [
+            {
+              text: `Anda adalah mesin OCR dan Vision AI untuk bukti pekerjaan.
 Baca seluruh teks dan angka pada screenshot secara teliti. Jangan mengarang angka.
 Divisi: ${workEvidenceProfile?.division || appraisalDivision}
 Jabatan: ${workEvidenceProfile?.roleDescription || ''}
@@ -5194,19 +5122,11 @@ Kembalikan JSON valid tanpa markdown:
  "analysis": { "detectedPlatform": "", "summary": "", "metrics": { "label": "nilai" } }
 }
 Gunakan key persis dari field dashboard pada dynamicValues. Kosongkan nilai yang tidak terbaca.`,
-                },
-                {
-                  inline_data: {
-                    mime_type: file.type,
-                    data: base64Data,
-                  },
-                },
-              ],
-            }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        }
-      );
+            },
+            await geminiImage(file, dataUrl),
+          ],
+        }],
+      });
 
       if (!response.ok) throw new Error(`Gemini Vision API ${response.status}`);
       const payload = await response.json();
@@ -5336,19 +5256,13 @@ Gunakan key persis dari field dashboard pada dynamicValues. Kosongkan nilai yang
             ];
 
     let generated: Partial<WorkEvidenceWorkspaceProfile> = {};
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
 
-    if (apiKey) {
+    if (isSupabaseConfigured) {
       try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{
-                parts: [{
-                  text: `Anda adalah pengatur dashboard BuktiKerja. Buat konfigurasi JSON untuk divisi berikut:
+        const response = await requestGemini({
+          contents: [{
+            parts: [{
+              text: `Anda adalah pengatur dashboard BuktiKerja. Buat konfigurasi JSON untuk divisi berikut:
 Divisi: ${evidenceSetupDivision}
 Jabatan/nama divisi: ${evidenceSetupRole}
 Output pekerjaan: ${evidenceSetupOutput}
@@ -5356,12 +5270,9 @@ Kembalikan JSON valid tanpa markdown dengan properti:
 dashboardTitle, dashboardSubtitle, analysisPrompt, accentColor (violet|emerald|amber|indigo|rose),
 fields berupa array {key,label,type(required text|number|link),required}.
 Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang relevan.`,
-                }],
-              }],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          }
-        );
+            }],
+          }],
+        });
         if (!response.ok) throw new Error(`Gemini API ${response.status}`);
         const payload = await response.json();
         const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -5397,7 +5308,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     setWorkEvidenceProfile(profile);
     setEvidenceDynamicValues({});
     setIsGeneratingEvidenceLayout(false);
-    showToast(apiKey ? 'Dashboard Bukti Kerja berhasil dibuat oleh Gemini AI' : 'Dashboard Bukti Kerja berhasil disiapkan');
+    showToast(generated.dashboardTitle ? 'Dashboard Bukti Kerja berhasil dibuat oleh Gemini AI' : 'Dashboard Bukti Kerja berhasil disiapkan');
   };
 
   const handleRunWorkAppraisal = () => {
@@ -5597,8 +5508,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         tacticalRecommendations.push(`Diskusikan hasil evaluasi AI ini bersama pimpinan divisi sebagai bukti kontribusi riil.`);
       }
 
-      const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-      if (geminiApiKey) {
+      if (isSupabaseConfigured) {
         try {
           let screenshotInlineData: { inline_data: { mime_type: string; data: string } } | null = null;
           if (evidenceUploadFile) {
@@ -5608,15 +5518,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               reader.onerror = () => reject(reader.error);
               reader.readAsDataURL(evidenceUploadFile);
             });
-            const commaIndex = dataUrl.indexOf(',');
-            if (commaIndex >= 0) {
-              screenshotInlineData = {
-                inline_data: {
-                  mime_type: evidenceUploadFile.type,
-                  data: dataUrl.slice(commaIndex + 1),
-                },
-              };
-            }
+            screenshotInlineData = await geminiImage(evidenceUploadFile, dataUrl);
           }
 
           const geminiPrompt = [
@@ -5632,22 +5534,14 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100), grade (A+|A|B+|B|C), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
           ].join('\n');
 
-          const geminiResponse = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_GENERATE_MODEL}:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{
-                  parts: [
-                    { text: geminiPrompt },
-                    ...(screenshotInlineData ? [screenshotInlineData] : []),
-                  ],
-                }],
-                generationConfig: { responseMimeType: 'application/json' },
-              }),
-            }
-          );
+          const geminiResponse = await requestGemini({
+            contents: [{
+              parts: [
+                { text: geminiPrompt },
+                ...(screenshotInlineData ? [screenshotInlineData] : []),
+              ],
+            }],
+          });
 
           if (geminiResponse.ok) {
             const geminiPayload = await geminiResponse.json();
@@ -6697,8 +6591,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       setGeminiReportNarrative(null);
       return;
     }
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY?.trim();
-    if (!apiKey) return;
+    if (!isSupabaseConfigured || !currentUserId) return;
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(async () => {
@@ -6724,10 +6617,9 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
           'Kembalikan JSON valid tanpa markdown: executiveSummary (string), risksAndFindings (array string), recommendations (array string).',
         ].join('\n');
 
-        const response = await requestGeminiReport(apiKey, {
+        const response = await requestGemini({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }, controller.signal);
+          }, controller.signal);
         if (!response?.ok) throw new Error(response ? `Gemini report API ${response.status}` : 'Tidak ada model Gemini report yang tersedia');
         const payload = await response.json();
         const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -6752,7 +6644,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [reportData, aiReportLang]);
+  }, [reportData, aiReportLang, currentUserId]);
 
   const buildAIReportMarkdownText = () => {
     if (!reportData || !aiReportSummary) return '';
@@ -7105,30 +6997,14 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     window.print();
   };
 
-  // Tampilkan AuthPage jika user belum login
+  if (!authReady || (currentUser && loadedOwnerId !== currentUser.id)) return null;
+
   if (!currentUser) {
     return (
       <AuthPage
         onAuthSuccess={(user: UserProfile) => {
-          if (db.saveSession) db.saveSession(user);
           setCurrentUser(user);
           showToast(`Selamat datang, ${user.fullName}!`);
-          if (db.fetchFromSupabase) {
-            db.fetchFromSupabase(user.id).then((remote: any) => {
-              if (remote) {
-                setProjects(remote.projects);
-                setEntries(remote.entries);
-                if (remote.attendance) setAttendance(remote.attendance);
-                if (remote.teamConnections) setTeamConnections(db.getTeamConnections(user.id));
-                if (remote.voiceMemos) setSavedVoiceMemos(remote.voiceMemos);
-                if (remote.workAppraisals) {
-                  setSavedAppraisals(remote.workAppraisals);
-                  setCurrentAppraisal(remote.workAppraisals[0] || null);
-                }
-                if (remote.workEvidenceProfile) setWorkEvidenceProfile(remote.workEvidenceProfile);
-              }
-            });
-          }
         }}
       />
     );
@@ -12964,13 +12840,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     <div className="space-y-1.5">
                       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
                         <Users className="w-3.5 h-3.5" />
-                        <span>AUTO CONNECT &bull; TEAM CONNECT WORKSPACE</span>
+                        <span>TEAM CONNECT</span>
                       </div>
                       <h2 className="text-xl sm:text-3xl font-black tracking-tight">
                         Penyatuan Proyek, Kalender &amp; Laporan (Akun A + Akun B)
                       </h2>
                       <p className="text-xs sm:text-sm text-indigo-100/80 max-w-3xl">
-                        Hubungkan <strong>Owner ID Akun A</strong> dengan <strong>Owner ID Akun B</strong> untuk menyatukan seluruh jadwal proyek, kalender kerja, dan rekapitulasi jam kerja ke dalam 1 halaman laporan terpadu secara otomatis.
+                        Kirim undangan melalui Owner ID rekan. Setelah disetujui, kedua akun dapat melihat proyek, kalender, absensi, dan bukti kerja satu sama lain.
                       </p>
                     </div>
 
@@ -12998,13 +12874,13 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                     </div>
                   </div>
 
-                  {/* Form Invite & Auto-Connect Owner ID Akun B */}
+                  {/* Undangan Team Connect */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end print:hidden">
                     <form
-                      onSubmit={(e) => handleConnectPartnerByOwnerId(e)}
+                      onSubmit={(e) => { e.preventDefault(); void handleTeamAction('invite', partnerOwnerIdInput.trim()); }}
                       className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
                     >
-                      <div className="sm:col-span-5 space-y-1">
+                      <div className="sm:col-span-8 space-y-1">
                         <label className="text-[11px] font-bold text-indigo-200 block">
                           Masukkan Owner ID Partner (Akun B)
                         </label>
@@ -13012,35 +12888,32 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           type="text"
                           value={partnerOwnerIdInput}
                           onChange={(e) => setPartnerOwnerIdInput(e.target.value)}
-                          placeholder="Contoh: owner-budi-02"
+                          placeholder="Tempel Owner ID rekan"
                           className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/25 text-xs sm:text-sm text-white placeholder-white/40 font-mono focus:outline-none focus:border-emerald-400"
                         />
                       </div>
-                      <div className="sm:col-span-4 space-y-1">
-                        <label className="text-[11px] font-bold text-indigo-200 block">
-                          Nama Partner / Divisi (Opsional)
-                        </label>
-                        <input
-                          type="text"
-                          value={partnerNameInput}
-                          onChange={(e) => setPartnerNameInput(e.target.value)}
-                          placeholder="Contoh: Rina Wijaya (Akun B)"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/25 text-xs sm:text-sm text-white placeholder-white/40 focus:outline-none focus:border-emerald-400"
-                        />
-                      </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-4">
                         <button
                           type="submit"
+                          disabled={teamActionPending || !isSupabaseConfigured}
                           className="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
                         >
                           <Zap className="w-4 h-4" />
-                          <span>Auto-Connect</span>
+                          <span>Kirim undangan</span>
                         </button>
                       </div>
                     </form>
 
                     {/* Aksi tambahan laporan tim */}
                     <div className="lg:col-span-4 flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void refreshTeamWorkspace()}
+                        disabled={!isSupabaseConfigured}
+                        className="px-4 py-2.5 rounded-xl bg-white/15 text-white text-xs font-bold"
+                      >
+                        Perbarui undangan
+                      </button>
                       <button
                         type="button"
                         onClick={handlePrintReport}
@@ -13051,6 +12924,35 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                       </button>
                     </div>
                   </div>
+
+                  {!isSupabaseConfigured && (
+                    <p className="text-xs text-indigo-100">Hubungkan aplikasi ke Supabase untuk menggunakan undangan tim.</p>
+                  )}
+                  {teamInvitations.length > 0 && (
+                    <ul className="space-y-2 print:hidden" aria-label="Undangan tim">
+                      {teamInvitations.map((invitation) => {
+                        const isIncoming = invitation.ownerIdB === currentUser.id;
+                        const name = isIncoming ? invitation.ownerNameA : invitation.ownerNameB;
+                        const ownerId = isIncoming ? invitation.ownerIdA : invitation.ownerIdB;
+                        return (
+                          <li key={invitation.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white/10 p-3 text-xs text-white">
+                            <div className="flex-1">
+                              <p className="font-bold">{isIncoming ? 'Undangan dari' : 'Menunggu persetujuan'} {name}</p>
+                              <p className="font-mono text-indigo-200">{ownerId}</p>
+                            </div>
+                            {isIncoming && (
+                              <button type="button" disabled={teamActionPending} onClick={() => void handleTeamAction('accept', invitation.id)} className="rounded-lg bg-emerald-500 px-3 py-2 font-bold text-slate-950">
+                                Setujui berbagi data
+                              </button>
+                            )}
+                            <button type="button" disabled={teamActionPending} onClick={() => void handleTeamAction('remove', invitation.id)} className="rounded-lg bg-white/15 px-3 py-2 font-bold">
+                              {isIncoming ? 'Tolak' : 'Batalkan'}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
 
                   {/* Daftar Akun yang Sedang Terhubung di Team Connect */}
                   <div className="pt-2 flex flex-wrap items-center gap-2.5">
@@ -13078,7 +12980,8 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleRemoveTeamConnection(conn.id)}
+                            disabled={teamActionPending}
+                            onClick={() => void handleTeamAction('remove', conn.id)}
                             className="text-rose-300 hover:text-white ml-1 p-0.5 rounded print:hidden"
                             title="Putuskan koneksi Akun B ini"
                           >
