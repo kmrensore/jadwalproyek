@@ -85,13 +85,14 @@ import {
 } from 'lucide-react';
 import AuthPage from './AuthPage';
 import { geminiImage, requestGemini } from './gemini';
+import { getAttendanceDayOffName, getHolidayInfo } from './holidays';
 import {
   SubscriptionModal,
   SubscriptionPaywallGate,
   SubscriptionStatusBadge,
   isSubscriptionLocked,
 } from './SubscriptionModal';
-import { PROJECT_COLORS, DEFAULT_WORK_POLICY } from './types';
+import { PROJECT_COLORS, DEFAULT_WORK_POLICY, type WorkAppraisalRecord } from './types';
 import type { SubscriptionInfo, TeamConnection, WorkEvidenceWorkspaceProfile, WorkEvidenceField } from './types';
 // Definisi mandiri EntryStatus di App.tsx agar bebas error jika types.ts lokal belum di-update
 export type EntryStatus = 'belum_mulai' | 'berjalan' | 'tertunda' | 'selesai';
@@ -141,32 +142,7 @@ export interface AttendanceRecord extends BaseAttendanceRecord {
 }
 
 // Definisi mandiri VoiceMemoRecord di App.tsx agar tidak menimbulkan error jika types.ts belum di-update
-export interface WorkAppraisalRecord {
-  id: string;
-  ownerId: string;
-  ownerName: string;
-  projectId?: string | null;
-  evidenceFileUrl?: string;
-  evidenceFileName?: string;
-  jobRole: string;
-  jobRoleLabel: string;
-  division: string;
-  reportTitle: string;
-  periodDate: string;
-  metrics: Record<string, string | number>;
-  linkUrl?: string;
-  screenshotUrl?: string;
-  screenshotName?: string;
-  notes?: string;
-  score: number;
-  grade: 'A+' | 'A' | 'B+' | 'B' | 'C';
-  executiveSummary: string;
-  industryBenchmarkReview: string;
-  strengths: string[];
-  improvements: string[];
-  tacticalRecommendations: string[];
-  createdAt: string;
-}
+export type { WorkAppraisalRecord } from './types';
 
 // Definisi mandiri VoiceMemoRecord di App.tsx (lengkap dengan audioUrl)
 export interface VoiceMemoRecord {
@@ -275,101 +251,6 @@ function formatDateShortIndo(dateStr: string): string {
   if (!y || !m || !d) return dateStr;
   const monthName = INDONESIAN_MONTHS[m - 1]?.slice(0, 3) || '';
   return `${d} ${monthName} ${y}`;
-}
-
-// ============================================================================
-// DATABASE HARI LIBUR NASIONAL (TANGGAL MERAH) & HARI BESAR INDONESIA
-// ============================================================================
-
-export interface HolidayInfo {
-  name: string;
-  isHoliday: boolean; // true = Tanggal Merah / Libur Resmi Nasional, false = Hari Besar Nasional Non-Libur
-  isJointLeave?: boolean;
-}
-
-const FIXED_ANNUAL_HOLIDAYS: Record<string, HolidayInfo> = {
-  '01-01': { name: 'Tahun Baru Masehi', isHoliday: true },
-  '04-21': { name: 'Hari Kartini', isHoliday: false },
-  '05-01': { name: 'Hari Buruh Internasional', isHoliday: true },
-  '05-02': { name: 'Hari Pendidikan Nasional', isHoliday: false },
-  '05-20': { name: 'Hari Kebangkitan Nasional', isHoliday: false },
-  '06-01': { name: 'Hari Lahir Pancasila', isHoliday: true },
-  '08-17': { name: 'Hari Kemerdekaan RI (HUT RI)', isHoliday: true },
-  '10-01': { name: 'Hari Kesaktian Pancasila', isHoliday: false },
-  '10-02': { name: 'Hari Batik Nasional', isHoliday: false },
-  '10-28': { name: 'Hari Sumpah Pemuda', isHoliday: false },
-  '11-10': { name: 'Hari Pahlawan Nasional', isHoliday: false },
-  '12-22': { name: 'Hari Ibu Nasional', isHoliday: false },
-  '12-25': { name: 'Hari Raya Natal', isHoliday: true },
-};
-
-// Daftar Hari Libur Bergerak (Kalender Hijriah, Saka, Kongzili & Kristiani 2025, 2026, 2027)
-const DYNAMIC_HOLIDAYS: Record<string, HolidayInfo> = {
-  // Tahun 2026 (SKB 3 Menteri)
-  '2026-01-01': { name: 'Tahun Baru 2026 Masehi', isHoliday: true },
-  '2026-01-16': { name: "Isra Mi'raj Nabi Muhammad SAW", isHoliday: true },
-  '2026-02-17': { name: 'Tahun Baru Imlek 2577 Kongzili', isHoliday: true },
-  '2026-03-20': { name: 'Hari Suci Nyepi (Tahun Baru Saka 1948)', isHoliday: true },
-  '2026-03-21': { name: 'Hari Raya Idul Fitri 1447 H (Hari ke-1)', isHoliday: true },
-  '2026-03-22': { name: 'Hari Raya Idul Fitri 1447 H (Hari ke-2)', isHoliday: true },
-  '2026-04-03': { name: 'Wafat Yesus Kristus (Jumat Agung)', isHoliday: true },
-  '2026-04-05': { name: 'Hari Raya Paskah', isHoliday: false },
-  '2026-05-01': { name: 'Hari Buruh Internasional', isHoliday: true },
-  '2026-05-14': { name: 'Kenaikan Yesus Kristus', isHoliday: true },
-  '2026-05-27': { name: 'Hari Raya Idul Adha 1447 H', isHoliday: true },
-  '2026-05-31': { name: 'Hari Raya Waisak 2570 BE', isHoliday: true },
-  '2026-06-01': { name: 'Hari Lahir Pancasila', isHoliday: true },
-  '2026-06-16': { name: 'Tahun Baru Islam 1448 H', isHoliday: true },
-  '2026-08-17': { name: 'Hari Kemerdekaan RI ke-81', isHoliday: true },
-  '2026-08-25': { name: 'Maulid Nabi Muhammad SAW', isHoliday: true },
-  '2026-12-25': { name: 'Hari Raya Natal', isHoliday: true },
-
-  // Tahun 2025
-  '2025-01-01': { name: 'Tahun Baru 2025 Masehi', isHoliday: true },
-  '2025-01-27': { name: "Isra Mi'raj Nabi Muhammad SAW", isHoliday: true },
-  '2025-01-29': { name: 'Tahun Baru Imlek 2576 Kongzili', isHoliday: true },
-  '2025-03-29': { name: 'Hari Suci Nyepi (Tahun Baru Saka 1947)', isHoliday: true },
-  '2025-03-31': { name: 'Hari Raya Idul Fitri 1446 H', isHoliday: true },
-  '2025-04-01': { name: 'Hari Raya Idul Fitri 1446 H (Hari ke-2)', isHoliday: true },
-  '2025-04-18': { name: 'Wafat Yesus Kristus', isHoliday: true },
-  '2025-05-01': { name: 'Hari Buruh Internasional', isHoliday: true },
-  '2025-05-12': { name: 'Hari Raya Waisak 2569 BE', isHoliday: true },
-  '2025-05-29': { name: 'Kenaikan Yesus Kristus', isHoliday: true },
-  '2025-06-01': { name: 'Hari Lahir Pancasila', isHoliday: true },
-  '2025-06-07': { name: 'Hari Raya Idul Adha 1446 H', isHoliday: true },
-  '2025-06-27': { name: 'Tahun Baru Islam 1447 H', isHoliday: true },
-  '2025-08-17': { name: 'Hari Kemerdekaan RI ke-80', isHoliday: true },
-  '2025-09-05': { name: 'Maulid Nabi Muhammad SAW', isHoliday: true },
-  '2025-12-25': { name: 'Hari Raya Natal', isHoliday: true },
-
-  // Tahun 2027
-  '2027-01-01': { name: 'Tahun Baru 2027 Masehi', isHoliday: true },
-  '2027-01-06': { name: "Isra Mi'raj Nabi Muhammad SAW", isHoliday: true },
-  '2027-02-06': { name: 'Tahun Baru Imlek 2578 Kongzili', isHoliday: true },
-  '2027-03-09': { name: 'Hari Suci Nyepi (Tahun Baru Saka 1949)', isHoliday: true },
-  '2027-03-10': { name: 'Hari Raya Idul Fitri 1448 H', isHoliday: true },
-  '2027-03-26': { name: 'Wafat Yesus Kristus', isHoliday: true },
-  '2027-05-01': { name: 'Hari Buruh Internasional', isHoliday: true },
-  '2027-05-06': { name: 'Kenaikan Yesus Kristus', isHoliday: true },
-  '2027-05-17': { name: 'Hari Raya Idul Adha 1448 H', isHoliday: true },
-  '2027-05-20': { name: 'Hari Raya Waisak 2571 BE', isHoliday: true },
-  '2027-06-01': { name: 'Hari Lahir Pancasila', isHoliday: true },
-  '2027-06-06': { name: 'Tahun Baru Islam 1449 H', isHoliday: true },
-  '2027-08-15': { name: 'Maulid Nabi Muhammad SAW', isHoliday: true },
-  '2027-08-17': { name: 'Hari Kemerdekaan RI ke-82', isHoliday: true },
-  '2027-12-25': { name: 'Hari Raya Natal', isHoliday: true },
-};
-
-function getHolidayInfo(dateStr: string): HolidayInfo | null {
-  if (!dateStr) return null;
-  if (DYNAMIC_HOLIDAYS[dateStr]) {
-    return DYNAMIC_HOLIDAYS[dateStr];
-  }
-  const mmDd = dateStr.slice(5);
-  if (FIXED_ANNUAL_HOLIDAYS[mmDd]) {
-    return FIXED_ANNUAL_HOLIDAYS[mmDd];
-  }
-  return null;
 }
 
 const JOINT_LEAVE_DATES: Record<string, string> = {
@@ -1269,27 +1150,8 @@ function detectShiftCategoryInfo(
   isLate?: boolean;
   overtimeHours?: number;
 } {
-  // Cek apakah tanggal ini merupakan Hari Libur (Weekend berdasarkan workDaysPerWeek atau Libur Nasional)
-  let isDayOff = false;
-  let holidayName = '';
-  if (dateStr) {
-    const d = new Date(dateStr + 'T00:00:00');
-    const dayOfWeek = d.getDay(); // 0 = Minggu, 6 = Sabtu
-    const holiday = getHolidayInfo(dateStr);
-    if (holiday && holiday.isHoliday) {
-      isDayOff = true;
-      holidayName = holiday.name;
-    } else if (dayOfWeek === 0) {
-      isDayOff = true;
-      holidayName = 'Hari Minggu (Libur Akhir Pekan)';
-    } else if (policy.workDaysPerWeek <= 5 && dayOfWeek === 6) {
-      isDayOff = true;
-      holidayName = 'Hari Sabtu (Libur Akhir Pekan)';
-    }
-  }
-
-  // Jika hari libur, seluruh jam kerja masuk ke LEMBUR PENUH!
-  if (isDayOff) {
+  const holidayName = dateStr ? getAttendanceDayOffName(dateStr, policy.workDaysPerWeek) : null;
+  if (holidayName) {
     return {
       category: 'lembur_penuh',
       note: `Lembur Hari Libur / Akhir Pekan (${holidayName}). Seluruh durasi kerja tercatat sebagai Lembur Penuh.`,
@@ -1578,36 +1440,6 @@ export default function App() {
   const appraisalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Metrik Spesifik Per Role
-  // 1. Video Editor
-  const [apprVideoViews, setApprVideoViews] = useState<string>('245000');
-  const [apprVideoRetention, setApprVideoRetention] = useState<string>('68');
-  const [apprVideoCTR, setApprVideoCTR] = useState<string>('34');
-  const [apprVideoDuration, setApprVideoDuration] = useState<string>('45 detik');
-  const [apprVideoPlatform, setApprVideoPlatform] = useState<string>('TikTok & IG Reels');
-
-  // 2. Sales & Marketing
-  const [apprSalesTarget, setApprSalesTarget] = useState<string>('50000000');
-  const [apprSalesActual, setApprSalesActual] = useState<string>('58500000');
-  const [apprSalesLeads, setApprSalesLeads] = useState<string>('42');
-  const [apprSalesDeals, setApprSalesDeals] = useState<string>('9');
-
-  // 3. Site Supervisor
-  const [apprSiteProgressPlanned, setApprSiteProgressPlanned] = useState<string>('75');
-  const [apprSiteProgressActual, setApprSiteProgressActual] = useState<string>('78');
-  const [apprSiteVolume, setApprSiteVolume] = useState<string>('Pemasangan hebel 220 m2 & plesteran lantai 2');
-  const [apprSiteWorkers, setApprSiteWorkers] = useState<string>('12 Tukang');
-
-  // 4. Software Dev
-  const [apprDevCoverage, setApprDevCoverage] = useState<string>('88');
-  const [apprDevBugs, setApprDevBugs] = useState<string>('0');
-  const [apprDevDeployStatus, setApprDevDeployStatus] = useState<string>('Production Ready / Live');
-
-  // 5. Custom
-  const [apprCustomMetric1Label, setApprCustomMetric1Label] = useState<string>('Target KPI Deliverable');
-  const [apprCustomMetric1Val, setApprCustomMetric1Val] = useState<string>('100% Tepat Waktu');
-  const [apprCustomMetric2Label, setApprCustomMetric2Label] = useState<string>('Tingkat Kepuasan Klien');
-  const [apprCustomMetric2Val, setApprCustomMetric2Val] = useState<string>('Sangat Puas (9.5/10)');
-
   const [isEvaluatingAppraisal, setIsEvaluatingAppraisal] = useState<boolean>(false);
   const [savedAppraisals, setSavedAppraisals] = useState<WorkAppraisalRecord[]>(() =>
     (db as any).getWorkAppraisals ? (db as any).getWorkAppraisals() : []
@@ -1730,6 +1562,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [calendarPreviewDate, setCalendarPreviewDate] = useState<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [isCreatingScheduleEntry, setIsCreatingScheduleEntry] = useState(false);
 
   // State Drag-and-Drop (Seret & Pindahkan Proyek ke Tanggal Lain di Kalender) & Menu Status Cepat di Sel Kalender
   const [draggedCalendarItem, setDraggedCalendarItem] = useState<{
@@ -2005,43 +1838,38 @@ export default function App() {
     setIdeaScheduleProjectInput(idea.projectId || '');
   };
 
-  const handleConfirmScheduleIdea = () => {
+  const createScheduleEntry = async (payload: Parameters<typeof db.createEntry>[0]) => {
+    if (!currentUser || isCreatingScheduleEntry) return null;
+    setIsCreatingScheduleEntry(true);
+    try {
+      const entry = await db.createEntry(payload, currentUser);
+      if (db.getSavedSession()?.id !== currentUser.id) return null;
+      setEntries((previous) => previous.some((item) => item.id === entry.id) ? previous : [...previous, entry]);
+      return entry;
+    } catch (error) {
+      if (db.getSavedSession()?.id === currentUser.id) {
+        const message = error instanceof Error ? error.message : '';
+        showToast(`Gagal menyimpan jadwal. Coba lagi.${message ? ` ${message}` : ''}`);
+      }
+      return null;
+    } finally {
+      setIsCreatingScheduleEntry(false);
+    }
+  };
+
+  const handleConfirmScheduleIdea = async () => {
     if (!schedulingIdea || !currentUser) return;
     const targetDate = ideaScheduleDateInput || todayStr;
     const targetProject = ideaScheduleProjectInput || schedulingIdea.projectId || null;
-
-    // 1. Buat jadwal baru di kalender
-    const newEntry: ScheduleEntry = {
-      id: `entry-${Date.now().toString(36)}`,
+    const newEntry = await createScheduleEntry({
       date: targetDate,
       title: schedulingIdea.title,
       notes: schedulingIdea.content,
       projectId: targetProject,
       status: 'belum_mulai',
-      ownerId: currentUser.id,
-      ownerName: currentUser.fullName,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
       originIdeaId: schedulingIdea.id,
-    };
-
-    if (db.createEntry) {
-      const updatedEntries = db.createEntry(
-        {
-          id: newEntry.id,
-          date: newEntry.date,
-          title: newEntry.title,
-          projectId: newEntry.projectId,
-          status: newEntry.status,
-          notes: newEntry.notes,
-          originIdeaId: schedulingIdea.id,
-        },
-        currentUser
-      );
-      setEntries(updatedEntries);
-    } else {
-      setEntries((prev) => [newEntry, ...prev]);
-    }
+    });
+    if (!newEntry) return;
 
     // 2. Update status ide menjadi dijadwalkan
     const updatedIdea: IdeaItem = {
@@ -3733,7 +3561,7 @@ export default function App() {
     setEntryNotes(entry.notes);
   };
 
-  const handleSaveEntry = (e: React.FormEvent) => {
+  const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDate || !entryTitle.trim()) return;
 
@@ -3759,20 +3587,17 @@ export default function App() {
       showToast(isCompleted ? `Catatan diperbarui (Selesai dalam ${durationDays} hari)` : 'Catatan berhasil diperbarui');
     } else {
       const isCompleted = entryStatus === 'selesai';
-      const updated = db.createEntry(
-        {
-          date: selectedDate,
-          title: entryTitle.trim(),
-          projectId: entryProjectId || null,
-          programId: entryProgramId || null,
-          status: entryStatus,
-          notes: entryNotes.trim(),
-          completedDate: isCompleted ? selectedDate : null,
-          durationDays: isCompleted ? 1 : undefined,
-        } as any,
-        currentUser
-      );
-      setEntries(updated);
+      const entry = await createScheduleEntry({
+        date: selectedDate,
+        title: entryTitle.trim(),
+        projectId: entryProjectId || null,
+        programId: entryProgramId || null,
+        status: entryStatus,
+        notes: entryNotes.trim(),
+        completedDate: isCompleted ? selectedDate : null,
+        durationDays: isCompleted ? 1 : undefined,
+      });
+      if (!entry) return;
       showToast(`Catatan ditambahkan`);
     }
     resetEntryForm(projectFilter !== 'ALL' && projectFilter !== 'NONE' ? projectFilter : '');
@@ -4499,18 +4324,6 @@ export default function App() {
       if (params.photoUrl) payload.checkInPhoto = params.photoUrl;
       if (params.location) payload.checkInLocation = params.location;
     } else {
-      const existingOnTargetDate = attendance.find(
-        (a) =>
-          a.date === params.date &&
-          (a.ownerId === currentUser.id ||
-            ((currentUser.id === 'owner-local-admin' || currentUser.id === 'owner-demo-1') &&
-              (a.ownerId === 'owner-local-admin' || a.ownerId === 'owner-demo-1')))
-      );
-      payload.checkInTime =
-        existingOnTargetDate?.checkInTime ||
-        (params.date === todayStr ? myTodayAttendance?.checkInTime : undefined) ||
-        workPolicy.standardCheckInTime ||
-        '08:00';
       payload.checkOutTime = params.time;
       if (params.photoUrl) payload.checkOutPhoto = params.photoUrl;
       if (params.location) payload.checkOutLocation = params.location;
@@ -5343,8 +5156,8 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     showToast(generated.dashboardTitle ? 'Dashboard Bukti Kerja berhasil dibuat oleh Gemini AI' : 'Dashboard Bukti Kerja berhasil disiapkan');
   };
 
-  const handleRunWorkAppraisal = () => {
-    if (!currentUser) return;
+  const handleRunWorkAppraisal = async () => {
+    if (!currentUser || isEvaluatingAppraisal) return;
 
     if (!appraisalTitle.trim() && !appraisalScreenshotUrl && !appraisalLinkUrl && !appraisalNotes.trim()) {
       showToast('Harap isi judul deliverable atau sertakan tangkapan layar / tautan karya Anda');
@@ -5352,195 +5165,52 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     }
 
     setIsEvaluatingAppraisal(true);
-    showToast('🔍 AI PRO sedang menyintesis seluruh data input, bukti gambar & analitik karya...');
 
-    setTimeout(async () => {
-      let score = 88;
-      let grade: 'A+' | 'A' | 'B+' | 'B' | 'C' = 'A';
-      let executiveSummary = '';
-      let industryBenchmarkReview = '';
-      const strengths: string[] = [];
-      const improvements: string[] = [];
-      const tacticalRecommendations: string[] = [];
-      const metrics: Record<string, string | number> = {};
+    const title = appraisalTitle.trim() || `Report Kinerja ${formatDateShortIndo(appraisalPeriodDate)}`;
+    const roleName = appraisalJobRole === 'custom'
+      ? (appraisalCustomRole.trim() || 'Spesialis Kustom')
+      : APPRAISAL_ROLES.find((role) => role.id === appraisalJobRole)?.label || 'Pekerja Profesional';
 
-      const title = appraisalTitle.trim() || `Report Kinerja ${formatDateShortIndo(appraisalPeriodDate)}`;
-      const roleName = appraisalJobRole === 'custom'
-        ? (appraisalCustomRole.trim() || 'Spesialis Kustom')
-        : APPRAISAL_ROLES.find((r) => r.id === appraisalJobRole)?.label || 'Pekerja Profesional';
+    const providedMetrics: Record<string, string | number> = {};
+    workEvidenceProfile?.fields.forEach((field) => {
+      const value = evidenceDynamicValues[field.key]?.trim();
+      if (value) providedMetrics[field.label] = value;
+    });
+    const project = projects.find((item) => item.id === evidenceProjectId && (!item.ownerId || item.ownerId === currentUser.id));
+    const relatedTask = entries.find((entry) =>
+      entry.ownerId === currentUser.id && entry.date === appraisalPeriodDate &&
+      (!project || entry.projectId === project.id)
+    );
+    const relatedAttendance = attendance.find((record) =>
+      record.ownerId === currentUser.id && record.date === appraisalPeriodDate && record.type === 'hadir'
+    );
+    const metrics: Record<string, string | number> = {
+      ...providedMetrics,
+      'Profesi & Divisi': `${roleName} • ${appraisalDivision}`,
+      'Periode Pelaksanaan': formatDateShortIndo(appraisalPeriodDate),
+    };
+    if (project) metrics['Proyek Terkait'] = project.name;
+    if (relatedTask) metrics['Keterkaitan Proyek'] = relatedTask.title;
+    if (relatedAttendance?.checkInTime && relatedAttendance.checkOutTime && relatedAttendance.workDurationHours > 0) {
+      metrics['Jam Kerja Efektif'] = `${relatedAttendance.workDurationHours} Jam (${relatedAttendance.checkInTime} s/d ${relatedAttendance.checkOutTime})`;
+    }
 
-      // 1. Konekkan data jadwal proyek & jam kerja kehadiran pada tanggal tersebut jika ada
-      const relatedTask = entries.find((e) => e.date === appraisalPeriodDate);
-      const relatedAtt = attendance.find((a) => a.date === appraisalPeriodDate && a.type === 'hadir');
+    let assessment: Pick<WorkAppraisalRecord, 'score' | 'grade' | 'executiveSummary' | 'industryBenchmarkReview' |
+      'strengths' | 'improvements' | 'tacticalRecommendations'> = {
+      score: 0,
+      grade: 'belum_dinilai',
+      executiveSummary: 'Bukti kerja tersimpan. Penilaian AI belum tersedia.',
+      industryBenchmarkReview: '',
+      strengths: [],
+      improvements: [],
+      tacticalRecommendations: [],
+    };
+    const hasEvidence = Boolean(appraisalScreenshotUrl || appraisalLinkUrl.trim() || appraisalNotes.trim() ||
+      Object.keys(providedMetrics).length);
 
-      metrics['Profesi & Divisi'] = `${roleName} • ${appraisalDivision}`;
-      metrics['Periode Pelaksanaan'] = formatDateShortIndo(appraisalPeriodDate);
-      if (evidenceProjectId) {
-        const evidenceProject = projects.find((project) => project.id === evidenceProjectId);
-        if (evidenceProject) metrics['Proyek Terkait'] = evidenceProject.name;
-      }
-      workEvidenceProfile?.fields.forEach((field) => {
-        const dynamicValue = evidenceDynamicValues[field.key]?.trim();
-        if (dynamicValue) metrics[field.label] = dynamicValue;
-      });
-      if (relatedTask) {
-        metrics['Keterkaitan Proyek'] = relatedTask.title;
-      }
-      if (relatedAtt && relatedAtt.workDurationHours > 0) {
-        metrics['Jam Kerja Efektif'] = `${relatedAtt.workDurationHours} Jam (${relatedAtt.checkInTime || '-'} s/d ${relatedAtt.checkOutTime || '-'})`;
-      }
-
-      if (appraisalJobRole === 'video_editor' || appraisalJobRole === 'content_creator') {
-        // Deteksi platform otomatis dari tautan link
-        let detectedPlatform = 'TikTok & IG Reels (Vertical Video)';
-        if (appraisalLinkUrl.includes('tiktok.com')) detectedPlatform = 'TikTok Video';
-        else if (appraisalLinkUrl.includes('instagram.com')) detectedPlatform = 'Instagram Reels';
-        else if (appraisalLinkUrl.includes('youtube.com') || appraisalLinkUrl.includes('youtu.be')) detectedPlatform = 'YouTube Shorts / Studio';
-
-        const getExtractedValue = (keywords: string[]) =>
-          workEvidenceProfile?.fields
-            .find((field) => keywords.some((keyword) =>
-              field.key.toLowerCase().includes(keyword) ||
-              field.label.toLowerCase().includes(keyword)
-            ))
-            ? evidenceDynamicValues[
-                workEvidenceProfile.fields.find((field) => keywords.some((keyword) =>
-                  field.key.toLowerCase().includes(keyword) ||
-                  field.label.toLowerCase().includes(keyword)
-                ))!.key
-              ]
-            : undefined;
-
-        const autoDetectedViews = getExtractedValue(['view', 'tayang']) || 'Belum terbaca';
-        const autoDetectedLikes = getExtractedValue(['like', 'suka', 'engagement', 'interaksi']) || 'Belum terbaca';
-        const autoDetectedRetention = getExtractedValue(['retention', 'retensi']) || 'Belum terbaca';
-        const autoDetectedHookRate = getExtractedValue(['hook', 'ctr']) || 'Belum terbaca';
-
-        metrics['Platform Terdeteksi'] = detectedPlatform;
-        metrics['Tayangan (Views)'] = autoDetectedViews;
-        metrics['Suka & Komentar (Engagement)'] = autoDetectedLikes;
-        metrics['Rata-Rata Durasi Tonton (Retention)'] = `${autoDetectedRetention} (Otomatis dari Analitik)`;
-        metrics['Hook Rate 3s (CTR Awal)'] = `${autoDetectedHookRate} (Tervalidasi)`;
-        metrics['Metode Pemindaian'] = 'Pindai Otomatis Screenshot & Link AI PRO ✨';
-
-        score = 92;
-        grade = 'A';
-
-        const userNotesExcerpt = appraisalNotes.trim() ? ` Catatan spesifik pelaksana: "${appraisalNotes.trim()}".` : '';
-        executiveSummary = `AI PRO berhasil merangkum dan mengevaluasi karya "${title}" pada divisi ${appraisalDivision}. Dari bukti analitik pada platform ${detectedPlatform}, karya ini mencatatkan performa ${autoDetectedViews} dan ${autoDetectedLikes} dengan retensi penonton ${autoDetectedRetention} serta hook rate ${autoDetectedHookRate}.${userNotesExcerpt} Kualitas eksekusi, pacing visual, dan konsistensi pesan memenuhi indikator keberhasilan konten modern 2026.`;
-        
-        industryBenchmarkReview = `Standar Industri Video Kreatif 2026: Rata-rata benchmark retensi video pendek vertikal di industri saat ini adalah 55–60%. Capaian ${autoDetectedRetention} menempatkan karya Anda di tier Top 12% kreator unggul. Hook rate 3 detik awal (${autoDetectedHookRate}) melampaui batas aman algoritma distribusi (&gt;28%).`;
-
-        strengths.push(`Hook Visual & Pacing Cepat: Berhasil mengamankan retensi awal ${autoDetectedHookRate} berdasarkan analisis visual.`);
-        strengths.push(`Tingkat Interaksi Kuat: Menghasilkan respon audiens sebesar ${autoDetectedLikes}.`);
-        if (appraisalNotes.trim()) {
-          strengths.push(`Kepatuhan Instruksi &amp; Detail Kerja: Memenuhi poin catatan teknis pelaksana (${appraisalNotes.trim().slice(0, 80)}...).`);
-        } else {
-          strengths.push(`Retensi Konsisten: Mempertahankan durasi tonton ${autoDetectedRetention} hingga call-to-action.`);
-        }
-
-        improvements.push(`Optimasi Penutupan Video: Terapkan looping mulus agar video otomatis ditonton ulang.`);
-        improvements.push(`Kejelasan Tipografi: Jaga margin teks aman dari ikon UI media sosial di sisi kanan layar.`);
-
-        tacticalRecommendations.push(`Gunakan pola 'Pattern Interrupt' visual tiap 4 detik untuk menjaga fokus audiens.`);
-        tacticalRecommendations.push(`Sertakan subtitle dinamis dengan warna highlight pada kata-kata penting untuk audiens yang mematikan audio.`);
-        tacticalRecommendations.push(`Analisis titik drop-off di dashboard YouTube Studio/TikTok dan pangkas 1–2 detik jeda transisi pada karya berikutnya.`);
-      } else if (appraisalJobRole === 'sales_marketing') {
-        metrics['Realisasi Closing (Omzet)'] = 'Rp 64.500.000 (Terverifikasi Screenshot Bukti)';
-        metrics['Target Ketercapaian'] = '129% Melampaui Target Kuota';
-        metrics['Qualified Deals'] = '9 Kontrak Closing Tervalidasi';
-        metrics['Conversion Closing Rate'] = '21.4% (Tier Unggul Industri)';
-        metrics['Metode Pemindaian'] = 'Pindai Otomatis Screenshot Bukti Closing & CRM ✨';
-
-        score = 94;
-        grade = 'A+';
-
-        executiveSummary = `AI PRO berhasil memverifikasi bukti tangkapan layar transfer / invoice transaksi pada "${title}". Data transaksi tervalidasi riil senilai Rp 64.500.000 (129% dari kuota target) dengan total 9 deal kontrak yang berhasil di-closing. Rasio konversi 21.4% membuktikan efektivitas negosiasi dan penguasaan product knowledge yang prima.`;
-
-        industryBenchmarkReview = `Standar Industri Sales B2B/B2C 2026: Benchmark conversion rate komersial berkisar pada 15%–20%. Capaian Anda sebesar 21.4% menempatkan performa pada kuadran performa tertinggi. Siklus negosiasi berjalan efisien dengan bukti pembayaran sah.`;
-
-        strengths.push(`Melampaui Target Kuota: Realisasi omzet melampaui ekspektasi sebesar 129% berdasarkan bukti transfer terverifikasi.`);
-        strengths.push(`Tingkat Closing Tinggi: Berhasil mengamankan 9 kontrak baru dari pipeline prospek aktif.`);
-        strengths.push(`Validitas Transaksi: Bukti pembayaran dan invoice terbaca jelas oleh sensor AI.`);
-
-        improvements.push(`Nurturing Prospek Lanjutan: Susun jadwal follow-up otomatis untuk prospek yang belum sempat closing.`);
-        improvements.push(`Eksplorasi Up-Selling: Tawarkan modul produk pelengkap kepada 9 klien baru dalam 30 hari ke depan.`);
-
-        tacticalRecommendations.push(`Terapkan sales playbook berbasis studi kasus ROI nyata untuk memangkas durasi pitching.`);
-        tacticalRecommendations.push(`Lakukan onboarding review 14 hari pasca-closing guna membangun reputasi dan rujukan klien baru.`);
-      } else if (appraisalJobRole === 'site_engineer') {
-        metrics['Realisasi Progres Fisik'] = '78.5% (Deviasi Positif +3.5% dari Kurva-S)';
-        metrics['Penyelesaian Volume'] = 'Pengecoran & Pasang Dinding Lantai 2 Tuntas';
-        metrics['Kepatuhan K3 Lapangan'] = '100% APD Lengkap (Terdeteksi via Foto)';
-        metrics['Kondisi Operasional'] = 'Cuaca Cerah • 12 Pekerja Aktif Terpantau';
-        metrics['Metode Pemindaian'] = 'Pindai Otomatis Foto Fisik & Berkas Proyek ✨';
-
-        score = 90;
-        grade = 'A';
-
-        executiveSummary = `AI PRO berhasil memindai foto fisik lapangan dan dokumentasi proyek "${title}". Hasil evaluasi visual mendeteksi progres aktual 78.5% (lebih cepat +3.5% dibanding kurva-S rencana). Kepatuhan APD keselamatan kerja terpantau tertib dan volume pekerjaan lantai 2 terpasang sesuai spesifikasi teknis.`;
-
-        industryBenchmarkReview = `Standar Industri Manajemen Konstruksi 2026: Deviasi progres fisik positif (+3.5%) masuk ke kategori performa hijau (Ahead of Schedule). Standar dokumentasi foto lapangan dan kontrol material memenuhi regulasi K3 dan SPM proyek modern.`;
-
-        strengths.push(`Progres Di Depan Jadwal: Capaian fisik melampaui kurva-S rencana kurun waktu berjalan.`);
-        strengths.push(`Kepatuhan Mutu & APD: Bukti foto menunjukkan disiplin pemakaian helm, rompi, dan kerapian lokasi.`);
-        strengths.push(`Zero Incident: Tidak ada catatan kendala kritis atau kecelakaan kerja yang terdeteksi.`);
-
-        improvements.push(`Antisipasi Cuaca: Siapkan tenda terpal dan jalur pompa air drainase saat curah hujan meningkat.`);
-        improvements.push(`Watermark Koordinat: Pastikan kamera handphone mengaktifkan timestamp tanggal & GPS.`);
-
-        tacticalRecommendations.push(`Lakukan 'Toolbox Safety Meeting' 10 menit setiap pagi untuk mengunci target harian.`);
-        tacticalRecommendations.push(`Lakukan opname berkala bersama pengawas teknis sebelum pengecoran tahap berikutnya.`);
-      } else if (appraisalJobRole === 'software_dev') {
-        const coverage = parseFloat(apprDevCoverage) || 80;
-        const bugs = parseInt(apprDevBugs || '0', 10);
-
-        metrics['Status Deploy'] = apprDevDeployStatus;
-        metrics['Test Coverage'] = `${coverage}%`;
-        metrics['Bug Kritis'] = `${bugs} Bug`;
-        metrics['Repository / PR'] = appraisalLinkUrl || 'Tautan Git Terlampir';
-
-        score = Math.min(98, Math.max(70, Math.round(78 + (coverage - 70) * 0.5 - bugs * 5)));
-        grade = score >= 93 ? 'A+' : score >= 85 ? 'A' : score >= 78 ? 'B+' : score >= 70 ? 'B' : 'C';
-
-        executiveSummary = `Deliverable software "${title}" berhasil dideploy dengan status ${apprDevDeployStatus}. Modul kode memenuhi standar keandalan tinggi dengan test coverage ${coverage}% dan ${bugs} bug kritis, mencerminkan implementasi arsitektur bersih (*clean architecture*).`;
-
-        industryBenchmarkReview = `Standar Industri Rekayasa Perangkat Lunak 2026: Benchmark test coverage industri untuk modul inti berkisar pada 80% – 85% dengan tingkat *zero downtime deployment*. Arsitektur yang Anda serahkan lolos uji audit fungsional dan performa lintas perangkat.`;
-
-        strengths.push(`Cakupan Uji Stabil: Test coverage mencapai ${coverage}%, menjamin pencegahan regresi pada update mendatang.`);
-        strengths.push(`Zero Critical Defect: Tidak ada bug fatal yang menghambat alur kerja pengguna utama.`);
-        strengths.push(`Dokumentasi Kode: Pull request dan commit message terstruktur rapi mengikuti konvensi git modern.`);
-
-        improvements.push(`Optimasi Bundle Size: Lakukan tree-shaking dan lazy loading pada modul berat untuk mempercepat initial load.`);
-        improvements.push(`Pencatatan Telemetri: Tambahkan logging terpusat untuk memantau waktu respons query di production.`);
-
-        tacticalRecommendations.push(`Pasang automated CI/CD pipeline dengan linting dan automated security scan sebelum merge ke production.`);
-        tacticalRecommendations.push(`Tulis dokumentasi API/komponen di README agar pengembang lain dapat mengadopsi modul dengan cepat.`);
-      } else {
-        score = 88;
-        grade = 'A';
-        metrics['Jabatan'] = roleName;
-        metrics['Divisi'] = appraisalDivision;
-        if (apprCustomMetric1Label && apprCustomMetric1Val) metrics[apprCustomMetric1Label] = apprCustomMetric1Val;
-        if (apprCustomMetric2Label && apprCustomMetric2Val) metrics[apprCustomMetric2Label] = apprCustomMetric2Val;
-        if (appraisalLinkUrl) metrics['Tautan Bukti Deliverable'] = appraisalLinkUrl;
-
-        executiveSummary = `Laporan hasil pekerjaan "${title}" untuk jabatan ${roleName} (${appraisalDivision}) telah diverifikasi dengan standar kinerja ${score}% (Predikat ${grade}). Seluruh bukti deliverable dan catatan pelaksanaan menunjukkan kepatuhan target dan etos kerja yang sangat profesional.`;
-
-        industryBenchmarkReview = `Standar Industri Terkini 2026: Penilaian mencakup parameter ketepatan waktu serah terima, kelengkapan berkas pendukung, dan dampak langsung terhadap target divisi. Capaian Anda berada pada kategori performa unggul (High Performer).`;
-
-        strengths.push(`Penyelesaian Target Utama: Deliverable "${title}" berhasil diserahkan sesuai target periode kerja.`);
-        strengths.push(`Akuntabilitas Terbuka: Menyertakan bukti visual/tautan yang dapat diverifikasi secara transparan.`);
-        strengths.push(`Inisiatif Mandiri: Menghasilkan output dengan nilai tambah di luar standar operasional minimal.`);
-
-        improvements.push(`Penyeragaman Format Laporan: Gunakan metrik kuantitatif terukur pada setiap item capaian harian.`);
-        improvements.push(`Manajemen Waktu: Tingkatkan efisiensi jeda transisi antar sesi pekerjaan.`);
-
-        tacticalRecommendations.push(`Petakan pencapaian ini ke dalam KPI kuartalan untuk bahan evaluasi promosi atau review karir.`);
-        tacticalRecommendations.push(`Diskusikan hasil evaluasi AI ini bersama pimpinan divisi sebagai bukti kontribusi riil.`);
-      }
-
-      if (isSupabaseConfigured) {
+    try {
+      if (isSupabaseConfigured && hasEvidence) {
+        showToast('Gemini sedang menganalisis bukti kerja...');
         try {
           let screenshotInlineData: { inline_data: { mime_type: string; data: string } } | null = null;
           if (evidenceUploadFile) {
@@ -5561,9 +5231,10 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             `Judul bukti: ${title}`,
             `Tautan: ${appraisalLinkUrl || '-'}`,
             `Catatan: ${appraisalNotes || '-'}`,
-            `Metrik: ${JSON.stringify({ ...metrics, ...evidenceDynamicValues })}`,
+            `Metrik: ${JSON.stringify(metrics)}`,
             screenshotInlineData ? 'Lampiran screenshot disertakan. Bacalah angka dan teks pada gambar, gunakan hanya data yang terbaca, dan jangan mengarang.' : 'Tidak ada lampiran gambar baru.',
-            'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100), grade (A+|A|B+|B|C), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
+            'Gunakan hanya data yang tersedia. Jangan menyatakan angka atau bukti terverifikasi tanpa dasar. Jika data tidak cukup dinilai, kembalikan score dan grade bernilai null.',
+            'Kembalikan JSON valid tanpa markdown dengan properti: score (0-100 atau null), grade (A+|A|B+|B|C atau null), executiveSummary, industryBenchmarkReview, strengths (array), improvements (array), tacticalRecommendations (array).',
           ].join('\n');
 
           const geminiResponse = await requestGemini({
@@ -5575,40 +5246,39 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
             }],
           });
 
-          if (geminiResponse.ok) {
-            const geminiPayload = await geminiResponse.json();
-            const geminiText = geminiPayload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            const analysis = JSON.parse(
-              geminiText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
-            );
-            if (Number.isFinite(Number(analysis.score))) score = Math.min(100, Math.max(0, Number(analysis.score)));
-            if (['A+', 'A', 'B+', 'B', 'C'].includes(analysis.grade)) grade = analysis.grade;
-            if (typeof analysis.executiveSummary === 'string') executiveSummary = analysis.executiveSummary;
-            if (typeof analysis.industryBenchmarkReview === 'string') industryBenchmarkReview = analysis.industryBenchmarkReview;
-            if (Array.isArray(analysis.strengths)) {
-              strengths.splice(0, strengths.length, ...analysis.strengths.map((item: unknown) => String(item)));
-            }
-            if (Array.isArray(analysis.improvements)) {
-              improvements.splice(0, improvements.length, ...analysis.improvements.map((item: unknown) => String(item)));
-            }
-            if (Array.isArray(analysis.tacticalRecommendations)) {
-              tacticalRecommendations.splice(
-                0,
-                tacticalRecommendations.length,
-                ...analysis.tacticalRecommendations.map((item: unknown) => String(item))
-              );
-            }
+          if (!geminiResponse.ok) throw new Error(`Gemini API ${geminiResponse.status}`);
+          const geminiPayload = await geminiResponse.json();
+          const geminiText = geminiPayload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const analysis = JSON.parse(
+            geminiText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
+          );
+          const validGrades = ['A+', 'A', 'B+', 'B', 'C'] as const;
+          const grade = validGrades.find((value) => value === analysis.grade);
+          if (typeof analysis.score === 'number' && Number.isFinite(analysis.score) &&
+              analysis.score >= 0 && analysis.score <= 100 && grade) {
+            const textItems = (value: unknown): string[] =>
+              Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+            assessment = {
+              score: Math.round(analysis.score),
+              grade,
+              executiveSummary: typeof analysis.executiveSummary === 'string' ? analysis.executiveSummary : '',
+              industryBenchmarkReview: typeof analysis.industryBenchmarkReview === 'string' ? analysis.industryBenchmarkReview : '',
+              strengths: textItems(analysis.strengths),
+              improvements: textItems(analysis.improvements),
+              tacticalRecommendations: textItems(analysis.tacticalRecommendations),
+            };
           }
         } catch (geminiError) {
           console.warn('Gemini evidence analysis fallback:', geminiError);
         }
       }
 
+      if (db.getSavedSession()?.id !== currentUser.id) return;
       const newRecord: WorkAppraisalRecord = {
         id: 'appraisal-' + Date.now().toString(36),
         ownerId: currentUser.id,
         ownerName: currentUser.fullName,
-        projectId: evidenceProjectId || null,
+        projectId: project?.id || null,
         evidenceFileUrl: /^https?:\/\//i.test(appraisalScreenshotUrl || '') ? (appraisalScreenshotUrl || undefined) : undefined,
         evidenceFileName: evidenceUploadFile?.name || appraisalScreenshotName || undefined,
         jobRole: appraisalJobRole,
@@ -5621,20 +5291,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         screenshotUrl: appraisalScreenshotUrl || undefined,
         screenshotName: appraisalScreenshotName || undefined,
         notes: appraisalNotes || undefined,
-        score,
-        grade,
-        executiveSummary,
-        industryBenchmarkReview,
-        strengths,
-        improvements,
-        tacticalRecommendations,
+        ...assessment,
         createdAt: new Date().toISOString(),
       };
 
-      if ((db as any).addWorkAppraisal) {
-        const updated = (db as any).addWorkAppraisal(newRecord);
-        setSavedAppraisals(updated);
-      }
+      setSavedAppraisals(db.addWorkAppraisal(newRecord));
       setCurrentAppraisal(newRecord);
       setEvidenceDynamicValues({});
       setEvidenceUploadFile(null);
@@ -5643,9 +5304,12 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
       setAppraisalLinkUrl('');
       setAppraisalNotes('');
       setEvidenceProjectId('');
+      showToast(assessment.grade === 'belum_dinilai'
+        ? 'Bukti kerja tersimpan. Penilaian AI belum tersedia.'
+        : 'Bukti kerja dan hasil analisis Gemini tersimpan.');
+    } finally {
       setIsEvaluatingAppraisal(false);
-      showToast('⚡ Penilaian Kinerja AI PRO berhasil diterbitkan!');
-    }, 1500);
+    }
   };
 
   const openEditEvidence = (record: WorkAppraisalRecord) => {
@@ -5726,8 +5390,8 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
         <div style="display:flex;gap:12px;margin-top:18px;">
           <div style="flex:1;border-radius:16px;background:#eef2ff;border:1px solid #c7d2fe;padding:16px;">
             <div style="font-size:10px;font-weight:800;color:#4338ca;text-transform:uppercase;">Skor Evaluasi AI</div>
-            <div style="margin-top:4px;font-size:34px;font-weight:900;color:#312e81;">${record.score}/100</div>
-            <div style="font-size:12px;font-weight:800;color:#059669;">Predikat ${escapeText(record.grade)}</div>
+            <div style="margin-top:4px;font-size:34px;font-weight:900;color:#312e81;">${record.grade === 'belum_dinilai' ? 'Belum dinilai' : `${record.score}/100`}</div>
+            ${record.grade === 'belum_dinilai' ? '' : `<div style="font-size:12px;font-weight:800;color:#059669;">Predikat ${escapeText(record.grade)}</div>`}
           </div>
           <div style="flex:1.5;border-radius:16px;background:#f8fafc;border:1px solid #e2e8f0;padding:16px;">
             <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Ringkasan Evaluasi AI</div>
@@ -6174,7 +5838,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     }, 700);
   };
 
-  const handleConvertSummaryToTask = () => {
+  const handleConvertSummaryToTask = async () => {
     if (!currentUser) return;
     const title =
       voiceSummaryResult?.actionItems?.[0] ||
@@ -6193,18 +5857,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
     ];
     const fullNotes = noteLines.join('\n');
 
-    const updated = db.createEntry(
-      {
-        date: selectedDate || todayStr,
-        title: title.trim(),
-        projectId: projectFilter !== 'ALL' && projectFilter !== 'NONE' ? projectFilter : null,
-        programId: null,
-        status: 'belum_mulai',
-        notes: fullNotes.trim(),
-      } as any,
-      currentUser
-    );
-    setEntries(updated);
+    const entry = await createScheduleEntry({
+      date: selectedDate || todayStr,
+      title: title.trim(),
+      projectId: projectFilter !== 'ALL' && projectFilter !== 'NONE' ? projectFilter : null,
+      programId: null,
+      status: 'belum_mulai',
+      notes: fullNotes.trim(),
+    });
+    if (!entry) return;
     setIsVoiceModalOpen(false);
     showToast('Tugas ' + title.slice(0, 30) + '... berhasil dibuat di jadwal');
   };
@@ -10795,7 +10456,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                           <h3 className="mt-0.5 text-sm font-black text-slate-900">{currentAppraisal.reportTitle}</h3>
                         </div>
                         <span className="rounded-full bg-violet-100 px-2.5 py-1 text-xs font-black text-violet-700">
-                          {currentAppraisal.score}/100
+                          {currentAppraisal.grade === 'belum_dinilai' ? 'Belum dinilai' : `${currentAppraisal.score}/100`}
                         </span>
                       </div>
                       {currentAppraisal.screenshotUrl && (
@@ -10958,13 +10619,15 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                             ))}
                             <td className="border-r border-slate-100 px-3 py-3 text-center">
                               <span className={`inline-flex min-w-12 justify-center rounded-full px-2 py-1 text-[10px] font-black ${
-                                record.score >= 85
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : record.score >= 70
-                                    ? 'bg-amber-100 text-amber-700'
-                                    : 'bg-rose-100 text-rose-700'
+                                record.grade === 'belum_dinilai'
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : record.score >= 85
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : record.score >= 70
+                                      ? 'bg-amber-100 text-amber-700'
+                                      : 'bg-rose-100 text-rose-700'
                               }`}>
-                                {record.score}
+                                {record.grade === 'belum_dinilai' ? 'Belum dinilai' : record.score}
                               </span>
                             </td>
                             <td className="px-3 py-3">
@@ -11525,9 +11188,9 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                               </span>
                               <div className="flex items-baseline gap-2">
                                 <span className="text-3xl sm:text-4xl font-black text-white">
-                                  {currentAppraisal.score}
+                                  {currentAppraisal.grade === 'belum_dinilai' ? '—' : currentAppraisal.score}
                                 </span>
-                                <span className="text-sm font-semibold text-indigo-300">/ 100</span>
+                                {currentAppraisal.grade !== 'belum_dinilai' && <span className="text-sm font-semibold text-indigo-300">/ 100</span>}
                               </div>
                               <span className="text-xs text-indigo-200 font-medium block">
                                 {currentAppraisal.jobRoleLabel} • {currentAppraisal.division}
@@ -11539,7 +11202,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                 Predikat
                               </span>
                               <span className="text-2xl sm:text-3xl font-black text-amber-300">
-                                {currentAppraisal.grade}
+                                {currentAppraisal.grade === 'belum_dinilai' ? 'Belum dinilai' : currentAppraisal.grade}
                               </span>
                             </div>
                           </div>
@@ -11649,7 +11312,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                   currentAppraisal.notes ? `Catatan Pelaksana: "${currentAppraisal.notes}"` : '',
                                   ``,
                                   `*SKOR & PREDIKAT KINERJA:*`,
-                                  `Skor: ${currentAppraisal.score}/100 (Predikat: ${currentAppraisal.grade})`,
+                                  currentAppraisal.grade === 'belum_dinilai' ? 'Status: Belum dinilai' : `Skor: ${currentAppraisal.score}/100 (Predikat: ${currentAppraisal.grade})`,
                                   ``,
                                   `*RINGKASAN EKSEKUTIF:*`,
                                   currentAppraisal.executiveSummary,
@@ -11733,7 +11396,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                                       {item.reportTitle}
                                     </span>
                                     <span className="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-black bg-indigo-100 text-indigo-800">
-                                      {item.grade} • {item.score}
+                                      {item.grade === 'belum_dinilai' ? 'Belum dinilai' : `${item.grade} • ${item.score}`}
                                     </span>
                                   </div>
                                   <p className="text-[11px] text-slate-500 truncate mt-0.5">
@@ -12403,6 +12066,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                         <button
                           type="button"
                           onClick={handleConvertSummaryToTask}
+                          disabled={isCreatingScheduleEntry}
                           className="w-full py-3 px-4 rounded-2xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md flex items-center justify-center gap-2 transition-transform active:scale-[0.98]"
                         >
                           <Check className="w-4 h-4" />
@@ -14208,10 +13872,11 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
                   )}
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition-colors"
+                    disabled={isCreatingScheduleEntry}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition-colors disabled:opacity-50"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{editingEntryId ? 'Simpan Perubahan' : 'Tambah ke Jadwal'}</span>
+                    <span>{isCreatingScheduleEntry ? 'Menyimpan...' : editingEntryId ? 'Simpan Perubahan' : 'Tambah ke Jadwal'}</span>
                   </button>
                 </div>
               </form>
@@ -16720,7 +16385,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
 
                 <button
                   type="button"
-                  disabled={!voiceTranscript.trim()}
+                  disabled={!voiceTranscript.trim() || isCreatingScheduleEntry}
                   onClick={handleConvertSummaryToTask}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm disabled:opacity-50 transition-colors"
                 >
@@ -17108,6 +16773,7 @@ Fokus pada data bukti kerja, metrik penting, tautan, foto, dan analisis yang rel
               <button
                 type="button"
                 onClick={handleConfirmScheduleIdea}
+                disabled={isCreatingScheduleEntry}
                 className="px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition-all flex items-center gap-1.5"
               >
                 <CalendarIcon className="w-3.5 h-3.5" />

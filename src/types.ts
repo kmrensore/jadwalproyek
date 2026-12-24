@@ -293,7 +293,7 @@ export interface WorkAppraisalRecord {
   screenshotName?: string;
   notes?: string;
   score: number;
-  grade: 'A+' | 'A' | 'B+' | 'B' | 'C';
+  grade: 'A+' | 'A' | 'B+' | 'B' | 'C' | 'belum_dinilai';
   executiveSummary: string;
   industryBenchmarkReview: string;
   strengths: string[];

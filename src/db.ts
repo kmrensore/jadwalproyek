@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
-import { DEFAULT_WORK_POLICY } from './types';
+import { DEFAULT_WORK_POLICY, type WorkAppraisalRecord } from './types';
+import { getAttendanceDayOffName } from './holidays';
 
 // ============================================================================
 // DEFINISI TIPE & INTERFACE MANDIRI (MENCEGAH ERROR JIKA types.ts BELUM TER-UPDATE)
@@ -55,32 +56,7 @@ export interface VoiceMemoRecord {
   audioUrl?: string;
 }
 
-export interface WorkAppraisalRecord {
-  id: string;
-  ownerId: string;
-  ownerName: string;
-  projectId?: string | null;
-  evidenceFileUrl?: string;
-  evidenceFileName?: string;
-  jobRole: string;
-  jobRoleLabel: string;
-  division: string;
-  reportTitle: string;
-  periodDate: string;
-  metrics: Record<string, string | number>;
-  linkUrl?: string;
-  screenshotUrl?: string;
-  screenshotName?: string;
-  notes?: string;
-  score: number;
-  grade: 'A+' | 'A' | 'B+' | 'B' | 'C';
-  executiveSummary: string;
-  industryBenchmarkReview: string;
-  strengths: string[];
-  improvements: string[];
-  tacticalRecommendations: string[];
-  createdAt: string;
-}
+export type { WorkAppraisalRecord } from './types';
 
 import type {
   Project,
@@ -1198,7 +1174,7 @@ export const db = {
     this.saveEntries(all);
   },
 
-  createEntry(
+  async createEntry(
     payload: {
       id?: string;
       date: string;
@@ -1212,7 +1188,7 @@ export const db = {
       originIdeaId?: string | null;
     },
     owner?: UserProfile | null
-  ): ScheduleEntry[] {
+  ): Promise<ScheduleEntry> {
     const activeOwner = owner || this.getSavedSession();
     const now = new Date().toISOString();
     const newEntry: ScheduleEntry = {
@@ -1233,11 +1209,8 @@ export const db = {
       createdAt: now,
       updatedAt: now,
     };
-    const updated = [...this.getEntries(), newEntry];
-    this.saveEntries(updated);
-
     if (supabase) {
-      trackScheduleWrite(supabase
+      const write = Promise.resolve(supabase
         .from('schedule_entries')
         .insert({
           id: newEntry.id,
@@ -1257,13 +1230,17 @@ export const db = {
           owner_email: newEntry.ownerEmail,
           created_at: newEntry.createdAt,
           updated_at: newEntry.updatedAt,
-        })
-        .then(({ error }) => {
-          if (error) console.warn('Supabase insert entry error:', error.message);
         }));
+      trackScheduleWrite(write);
+      const { error } = await write;
+      if (error) throw new Error(error.message);
     }
 
-    return updated;
+    if (activeOwner && this.getSavedSession()?.id !== activeOwner.id) {
+      throw new Error('Sesi akun telah berubah.');
+    }
+    this.saveEntry(newEntry);
+    return newEntry;
   },
 
   updateEntry(
@@ -1414,23 +1391,9 @@ export const db = {
     }
 
     const policy = this.getWorkPolicy();
-    const stdInFallback = policy.standardCheckInTime || '08:00';
-
-    let duration = 0;
-    const inTime =
-      payload.checkInTime !== undefined
-        ? payload.checkInTime
-        : existingIndex >= 0 && records[existingIndex].checkInTime
-        ? records[existingIndex].checkInTime
-        : payload.checkOutTime
-        ? stdInFallback
-        : null;
-    const outTime =
-      payload.checkOutTime !== undefined
-        ? payload.checkOutTime
-        : existingIndex >= 0
-        ? records[existingIndex].checkOutTime
-        : null;
+    const previousRecord = records[existingIndex];
+    const inTime = payload.checkInTime === undefined ? previousRecord?.checkInTime ?? null : payload.checkInTime;
+    const outTime = payload.checkOutTime === undefined ? previousRecord?.checkOutTime ?? null : payload.checkOutTime;
     // Toleransi keterlambatan (bisa 0 menit untuk mode ketat / manual)
     const lateTolerance = policy.lateToleranceMinutes !== undefined ? policy.lateToleranceMinutes : 15;
     let isLate = payload.isLate !== undefined ? payload.isLate : false;
@@ -1452,10 +1415,7 @@ export const db = {
     const stdInTotalMin = stdInH * 60 + stdInM;
     const stdOutTotalMin = stdOutH * 60 + stdOutM;
 
-    // Deteksi apakah hari ini merupakan Hari Libur (Weekend berdasarkan workDaysPerWeek)
-    const entryDateObj = new Date(payload.date + 'T00:00:00');
-    const dayOfWeek = entryDateObj.getDay(); // 0 = Minggu, 6 = Sabtu
-    const isDayOff = dayOfWeek === 0 || (policy.workDaysPerWeek <= 5 && dayOfWeek === 6);
+    const holidayName = getAttendanceDayOffName(payload.date, policy.workDaysPerWeek);
 
     // KALKULASI JAM KERJA BERSIH & LEMBUR: SELALU BULAT GENAP PER JAM (TANPA KOMA DESIMAL)
     // Contoh: Hadir reguler = 8 jam genap. Lembur 1 jam = total 9 jam genap.
@@ -1501,38 +1461,27 @@ export const db = {
     let updatedItem: AttendanceRecord;
     let updatedList: AttendanceRecord[];
 
+    const hasCompleteShift = payload.type === 'hadir' && Boolean(inTime && outTime);
+    const isHolidayShift = payload.type === 'hadir' && Boolean(holidayName);
     let regHours = 0;
     let otHours = 0;
-    let autoShiftCategory: WorkShiftCategory = 'normal';
-    let autoShiftNote = '';
-
-    if (isDayOff) {
-      // HARI LIBUR: SELURUH JAM KERJA ADALAH LEMBUR PENUH (GENAP PER JAM)
-      regHours = 0;
-      otHours = payload.overtimeHours !== undefined ? Math.round(payload.overtimeHours) : (rawDurationHours > 0 ? rawDurationHours : Math.max(1, earlyOtHours + lateOtHours));
-      duration = otHours;
-      autoShiftCategory = 'lembur_penuh';
-      autoShiftNote = `Lembur Hari Libur / Akhir Pekan (${dayOfWeek === 0 ? 'Minggu' : 'Sabtu'}) - ${otHours} Jam Genap`;
-    } else {
-      // HARI KERJA REGULER: JAM BERSIH GENAP PER JAM (CONTOH 8 JAM, LEMBUR 1 JAM = 9 JAM)
-      const targetDailyHours = Math.round(policy.targetDailyWorkHours || 8.0);
-      
-      // Jika user eksplisit mengonfirmasi jam lembur
-      const confirmedOt = payload.overtimeHours !== undefined ? Math.round(payload.overtimeHours) : (earlyOtHours + lateOtHours);
-      otHours = Math.max(0, confirmedOt);
-
-      // Jam kerja reguler bersih dibulatkan genap ke target harian (misal 8 jam)
-      if (inTime && outTime) {
-        regHours = Math.min(targetDailyHours, Math.max(1, rawDurationHours - otHours));
-        if (regHours <= 0) regHours = targetDailyHours;
+    if (hasCompleteShift) {
+      if (isHolidayShift) {
+        otHours = Math.max(0, payload.overtimeHours ?? rawDurationHours);
       } else {
-        regHours = targetDailyHours;
+        const targetHours = Math.round(policy.targetDailyWorkHours || 8);
+        otHours = Math.max(0, payload.overtimeHours ?? (earlyOtHours + lateOtHours));
+        regHours = Math.max(0, payload.regularWorkHours ?? Math.min(targetHours, rawDurationHours - otHours));
       }
-
-      duration = regHours + otHours; // Genap per jam: 8, 9, 10, dst.
-      autoShiftCategory = otHours > 0 ? (earlyOtHours > 0 && lateOtHours === 0 ? 'lembur_awal' : 'lembur_akhir') : 'normal';
-      autoShiftNote = otHours > 0 ? `Shift Reguler ${regHours}j + Lembur ${otHours}j (Total ${duration} Jam Genap)` : 'Shift Normal';
     }
+    const duration = regHours + otHours;
+    const autoShiftCategory = otHours > 0
+      ? (earlyOtHours > 0 && lateOtHours === 0 ? 'lembur_awal' : 'lembur_akhir')
+      : 'normal';
+    const shiftCategory = isHolidayShift ? 'lembur_penuh' : payload.shiftCategory || autoShiftCategory;
+    const autoShiftNote = isHolidayShift
+      ? `Lembur Hari Libur (${holidayName}) - ${otHours} Jam`
+      : otHours > 0 ? `Shift Reguler ${regHours}j + Lembur ${otHours}j` : 'Shift Normal';
 
     if (existingIndex >= 0) {
       const prev = records[existingIndex];
@@ -1543,10 +1492,10 @@ export const db = {
         type: payload.type,
         checkInTime: inTime,
         checkOutTime: outTime,
-        workDurationHours: payload.type === 'hadir' ? duration : 0,
-        regularWorkHours: payload.type === 'hadir' ? (payload.regularWorkHours !== undefined ? payload.regularWorkHours : regHours) : 0,
-        overtimeHours: payload.type === 'hadir' ? (payload.overtimeHours !== undefined ? payload.overtimeHours : otHours) : 0,
-        shiftCategory: payload.shiftCategory || autoShiftCategory,
+        workDurationHours: duration,
+        regularWorkHours: regHours,
+        overtimeHours: otHours,
+        shiftCategory,
         shiftNotes: payload.shiftNotes !== undefined ? payload.shiftNotes : autoShiftNote,
         checkInPhoto: payload.checkInPhoto !== undefined ? payload.checkInPhoto : prev.checkInPhoto,
         checkInLocation: payload.checkInLocation !== undefined ? payload.checkInLocation : prev.checkInLocation,
@@ -1570,10 +1519,10 @@ export const db = {
         type: payload.type,
         checkInTime: inTime,
         checkOutTime: outTime,
-        workDurationHours: payload.type === 'hadir' ? duration : 0,
-        regularWorkHours: payload.type === 'hadir' ? (payload.regularWorkHours !== undefined ? payload.regularWorkHours : regHours) : 0,
-        overtimeHours: payload.type === 'hadir' ? (payload.overtimeHours !== undefined ? payload.overtimeHours : otHours) : 0,
-        shiftCategory: payload.shiftCategory || autoShiftCategory,
+        workDurationHours: duration,
+        regularWorkHours: regHours,
+        overtimeHours: otHours,
+        shiftCategory,
         shiftNotes: payload.shiftNotes || autoShiftNote || 'Shift normal',
         checkInPhoto: payload.checkInPhoto || null,
         checkInLocation: payload.checkInLocation || null,
@@ -1968,6 +1917,7 @@ export const db = {
           id: record.id,
           owner_id: record.ownerId,
           owner_name: record.ownerName,
+          project_id: record.projectId || null,
           job_role: record.jobRole,
           job_role_label: record.jobRoleLabel,
           division: record.division,
